@@ -64,6 +64,7 @@ class DeskSettings {
   final bool allowShopUserRequest; // shop logins may request cars (web only - parsed, unused here)
   final bool allowOutletOnRequest; // desk may pick an outlet (shop validation) when requesting
   final bool showGuestQrOnReceive; // pop the guest tracking QR right after a car is received
+  final bool driverBayStep; // driver app asks for the Bay No after saving a car (default off)
 
   const DeskSettings({
     this.showReceivedInRequested = false,
@@ -73,6 +74,7 @@ class DeskSettings {
     this.allowShopUserRequest = true,
     this.allowOutletOnRequest = true,
     this.showGuestQrOnReceive = true,
+    this.driverBayStep = false,
   });
 
   factory DeskSettings.fromJson(Map<String, dynamic> json) => DeskSettings(
@@ -83,6 +85,7 @@ class DeskSettings {
         allowShopUserRequest: json['allowShopUserRequest'] != false,
         allowOutletOnRequest: json['allowOutletOnRequest'] != false,
         showGuestQrOnReceive: json['showGuestQrOnReceive'] != false,
+        driverBayStep: json['driverBayStep'] == true,
       );
 
   /// The type to preselect: the server's default, else "Standard", else the first one.

@@ -275,7 +275,6 @@ class _DriverReceiveFlowState extends State<DriverReceiveFlow> {
   final _ticketNoController = TextEditingController();
   final _plateNoController = TextEditingController();
   final _brandController = TextEditingController();
-  final _modelController = TextEditingController();
   final _vehicleColorController = TextEditingController();
   final _bayNoController = TextEditingController();
   final _keyHolderNoController = TextEditingController();
@@ -295,6 +294,9 @@ class _DriverReceiveFlowState extends State<DriverReceiveFlow> {
   bool _showSlotPicker = false;
   // Company setting showGuestQrOnReceive: pop the guest tracking QR after receiving (default on).
   bool _showGuestQr = true;
+  // Company setting driverBayStep (default off, client Nov 2026): the driver scans the ticket,
+  // takes the photo (plate, make, colour fill in) and presses Save - no Bay No step after it.
+  bool _driverBayStep = false;
 
   @override
   void initState() {
@@ -304,6 +306,7 @@ class _DriverReceiveFlowState extends State<DriverReceiveFlow> {
         setState(() {
           _showSlotPicker = s.showSlotPicker;
           _showGuestQr = s.showGuestQrOnReceive;
+          _driverBayStep = s.driverBayStep;
         });
       }
     });
@@ -314,7 +317,6 @@ class _DriverReceiveFlowState extends State<DriverReceiveFlow> {
     _ticketNoController.dispose();
     _plateNoController.dispose();
     _brandController.dispose();
-    _modelController.dispose();
     _vehicleColorController.dispose();
     _bayNoController.dispose();
     _keyHolderNoController.dispose();
@@ -339,7 +341,6 @@ class _DriverReceiveFlowState extends State<DriverReceiveFlow> {
   void _clearVehicleFields() {
     _plateNoController.clear();
     _brandController.clear();
-    _modelController.clear();
     _vehicleColorController.clear();
     _bayNoController.clear();
     _keyHolderNoController.clear();
@@ -402,7 +403,6 @@ class _DriverReceiveFlowState extends State<DriverReceiveFlow> {
         fill(_plateNoController, result.plate?.raw ?? result.plate?.display);
         fill(_vehicleColorController, _capitalize(result.color?.name));
         fill(_brandController, result.vehicle?.brand);
-        fill(_modelController, result.vehicle?.model);
         _ocrFilled = true;
         if (result.plate == null) _ocrProblem = tr(context, 'Plate not readable - please type it.');
       });
@@ -433,21 +433,21 @@ class _DriverReceiveFlowState extends State<DriverReceiveFlow> {
         ticketNo: ticketNo,
         plateNo: _plateNoController.text.trim(),
         vehicleMake: _textOrNull(_brandController),
-        vehicleModel: _textOrNull(_modelController),
         vehicleColor: _textOrNull(_vehicleColorController),
         requestedRemarks: 'Received by driver (OCR-assisted)',
       );
       if (!mounted) return;
       _showSnack(tr(
           context,
-          _showSlotPicker
-              ? 'Vehicle linked to ticket {no} - park it in the slot shown below.'
-              : 'Vehicle linked to ticket {no} - park it and enter the Bay No below.',
+          !_driverBayStep
+              ? 'Saved - ticket {no}.'
+              : _showSlotPicker
+                  ? 'Vehicle linked to ticket {no} - park it in the slot shown below.'
+                  : 'Vehicle linked to ticket {no} - park it and enter the Bay No below.',
           {'no': ticketNo}));
       final vehicleText = [
         _vehicleColorController.text.trim(),
         _brandController.text.trim(),
-        _modelController.text.trim(),
         _plateNoController.text.trim(),
       ].where((s) => s.isNotEmpty).join(' · ');
       // The plate-recognition photo doubles as the FRONT condition photo - no need to take it twice.
@@ -463,6 +463,8 @@ class _DriverReceiveFlowState extends State<DriverReceiveFlow> {
       }
       // The guest is still standing there - let them scan straight to this car's live status.
       if (mounted && _showGuestQr) await GuestTrackingQr.show(context, ticketNo: ticketNo, vehicleText: vehicleText);
+      // Done: ready for the next ticket (unless the company wants the Bay No step next).
+      if (mounted && !_driverBayStep) _resetFlow();
     } catch (e) {
       _showSnack(e.toString().replaceAll('Exception: ', ''), error: true);
     } finally {
@@ -583,7 +585,7 @@ class _DriverReceiveFlowState extends State<DriverReceiveFlow> {
     // A quick-received ticket (plate PENDING - requested or validated before the car was entered)
     // gets its details through the same receive form; saving fills in the existing record.
     final needsReceive = data != null && (data.ticketFree || data.detailsPending);
-    final needsParkDetails = data != null && !data.ticketFree && !data.detailsPending && data.status == 'RECEIVED' && (data.bayNo == null || data.bayNo!.trim().isEmpty);
+    final needsParkDetails = _driverBayStep && data != null && !data.ticketFree && !data.detailsPending && data.status == 'RECEIVED' && (data.bayNo == null || data.bayNo!.trim().isEmpty);
     final alreadyParked = data != null && data.status == 'RECEIVED' && !needsParkDetails;
     final pastParking = data != null && !data.ticketFree && !data.detailsPending && data.status != 'RECEIVED';
 
@@ -798,24 +800,10 @@ class _DriverReceiveFlowState extends State<DriverReceiveFlow> {
             decoration: field('Color'),
           ),
           const SizedBox(height: 10),
-          Row(
-            children: [
-              Expanded(
-                child: MasterSuggestField(
-                  controller: _brandController,
-                  load: _valetService.fetchVehicleMakeNames,
-                  decoration: field('Brand'),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: TextField(
-                  controller: _modelController,
-                  textCapitalization: TextCapitalization.words,
-                  decoration: field('Model'),
-                ),
-              ),
-            ],
+          MasterSuggestField(
+            controller: _brandController,
+            load: _valetService.fetchVehicleMakeNames,
+            decoration: field('Make'),
           ),
           const SizedBox(height: 16),
           SizedBox(
@@ -823,8 +811,8 @@ class _DriverReceiveFlowState extends State<DriverReceiveFlow> {
             height: 46,
             child: ElevatedButton.icon(
               onPressed: _submitting ? null : _submitReceive,
-              icon: const Icon(Icons.link),
-              label: Text(tr(context, _submitting ? 'Saving...' : 'Receive Vehicle')),
+              icon: const Icon(Icons.save),
+              label: Text(tr(context, _submitting ? 'Saving...' : 'Save')),
             ),
           ),
         ],
