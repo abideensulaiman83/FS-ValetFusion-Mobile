@@ -11,6 +11,7 @@ import 'dart:io' show Platform;
 import 'package:flutter/widgets.dart';
 import 'package:geolocator/geolocator.dart';
 import 'supervisor_service.dart';
+import '../config/ios_background_location.dart';
 
 class SupervisorTracker with WidgetsBindingObserver {
   SupervisorTracker._();
@@ -93,8 +94,8 @@ class SupervisorTracker with WidgetsBindingObserver {
               activityType: ActivityType.other,
               distanceFilter: 10,
               pauseLocationUpdatesAutomatically: false,
-              allowBackgroundLocationUpdates: true,
-              showBackgroundLocationIndicator: true,
+              allowBackgroundLocationUpdates: kIosBackgroundLocation, // off on iPhone for now - see config/ios_background_location.dart
+              showBackgroundLocationIndicator: kIosBackgroundLocation,
             )
           : AndroidSettings(
               accuracy: LocationAccuracy.high,

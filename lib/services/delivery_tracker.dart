@@ -22,6 +22,7 @@ import 'offline_queue.dart';
 import 'valet_service.dart';
 import '../l10n/app_strings.dart';
 import '../theme/app_theme.dart';
+import '../config/ios_background_location.dart';
 
 class DeliveryTracker with WidgetsBindingObserver {
   DeliveryTracker._();
@@ -135,16 +136,15 @@ class DeliveryTracker with WidgetsBindingObserver {
       if (permission == LocationPermission.denied || permission == LocationPermission.deniedForever) return;
 
       final LocationSettings settings = Platform.isIOS
-          // Started while the app is open, so "While Using" permission is enough; iOS keeps the
-          // updates coming in the background (Info.plist UIBackgroundModes: location) and shows
-          // the blue indicator so the driver can see location is being shared.
+          // Started while the app is open, so "While Using" permission is enough. Background updates
+          // on iPhone are off for now (Apple 2.5.4) - kIosBackgroundLocation; Android unchanged.
           ? AppleSettings(
               accuracy: LocationAccuracy.high,
               activityType: ActivityType.automotiveNavigation,
               distanceFilter: 5,
               pauseLocationUpdatesAutomatically: false,
-              allowBackgroundLocationUpdates: true,
-              showBackgroundLocationIndicator: true,
+              allowBackgroundLocationUpdates: kIosBackgroundLocation, // off on iPhone for now - see config/ios_background_location.dart
+              showBackgroundLocationIndicator: kIosBackgroundLocation,
             )
           : AndroidSettings(
               accuracy: LocationAccuracy.high,
