@@ -88,7 +88,9 @@ class _SplashPageState extends State<SplashPage> with SingleTickerProviderStateM
       // Push alerts go to whoever is signed in on this phone - refresh the token on every start.
       NotificationService.instance.registerDevice();
       // Premium stars and the drawer's plan line (staff only; guests have no plan to show).
-      if (!roles.contains('CUSTOMER')) PlanController.instance.load(force: true);
+      // Not for a supervisor without a company - there is no company plan (tenant endpoint).
+      final tenantId = (userJson['tenantId'] as num?)?.toInt() ?? 0;
+      if (AuthenticationService.loadsCompanyPlan(roles, tenantId)) PlanController.instance.load(force: true);
       // Driver/Key Controller/Lobby/Valet Staff share the desk; Security goes to Parking Setup.
       return AuthenticationService.homeRouteFor(roles);
     } catch (_) {

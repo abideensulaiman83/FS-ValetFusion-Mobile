@@ -116,13 +116,15 @@ class _LoginPageState extends State<LoginPage> {
         _keepLoggedIn = false; // the temporary password must not be remembered
       }
 
-      if (response.user.locationId == 0) {
+      // A supervisor of an operator group may have no company/location - their app needs neither.
+      final tenantlessSupervisor = AuthenticationService.isTenantlessSupervisor(response.user.roles, response.user.tenantId);
+      if (response.user.locationId == 0 && !tenantlessSupervisor) {
         setState(() => _error = 'No location is assigned to your account. Please contact your administrator.');
         await _authService.clearStorage();
         return;
       }
 
-      final userLocation = LocationDto(
+      final userLocation = response.user.locationId == 0 ? null : LocationDto(
         id: response.user.locationId,
         code: response.user.locationCode,
         name: response.user.locationName.isNotEmpty ? response.user.locationName : 'Default Location',

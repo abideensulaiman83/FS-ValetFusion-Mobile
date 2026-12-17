@@ -639,6 +639,18 @@ class AuthenticationService {
     return '/';
   }
 
+  /// Supervisors can belong to an operator group with no company (tenant) and no location: they
+  /// must not be turned away for "no location", and tenant endpoints (plan, desk settings, ...)
+  /// are not called for them. A supervisor who also has a company role keeps the normal path.
+  static bool isTenantlessSupervisor(List<String> roles, int tenantId) {
+    if (!roles.contains('SUPERVISOR')) return false;
+    return tenantId == 0 || roles.every((r) => r == 'SUPERVISOR');
+  }
+
+  /// Staff whose company plan is worth loading (Premium stars) - not guests, not tenantless supervisors.
+  static bool loadsCompanyPlan(List<String> roles, int tenantId) =>
+      !roles.contains('CUSTOMER') && !isTenantlessSupervisor(roles, tenantId);
+
   Future<void> logoutApi() async {
     // Stop delivery GPS/reminders and detach this phone from push before the token goes.
     await DeliveryTracker.instance.stop();
@@ -799,7 +811,7 @@ class AuthenticationService {
       BrandController.apply(accentHex: user.accentColor, logo: user.logoUrl == null ? null : '$apiBaseUrl${user.logoUrl}');
     }
     // The company's plan drives the Premium stars and the drawer's plan line (staff only).
-    if (!user.roles.contains('CUSTOMER')) PlanController.instance.load(force: true);
+    if (loadsCompanyPlan(user.roles, user.tenantId)) PlanController.instance.load(force: true);
 
     if (location != null) {
       await prefs.setString(locationKey, jsonEncode(location.toJson()));

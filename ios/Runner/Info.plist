@@ -33,7 +33,7 @@
 	<key>NSFaceIDUsageDescription</key>
 	<string>Sign in to Valet Fusion with Face ID instead of typing your password.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Drivers share their location while bringing a car to the lobby so the guest can follow it on a map and see an arrival time. Guests use it to pick the nearest property.</string>
+	<string>Drivers share their location while bringing a car to the lobby so the guest can follow it on a map and see an arrival time. Supervisors share their location when they check in and out at a property and while the app is open during a visit. Guests use it to pick the nearest property.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Valet Fusion lets you choose an existing photo of a car to fill in its plate and details.</string>
 	<key>UIApplicationSceneManifest</key>

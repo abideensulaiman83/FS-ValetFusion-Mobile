@@ -1,0 +1,267 @@
+// lib/services/supervision_api.dart
+//
+// The supervisor screens talk to one [SupervisionApi]. Two servers are supported:
+//   * new  - /api/v1/supervision/me/** (person, properties with radius, pings with timestamps,
+//            batch replay of offline points, on-site/outside minutes). Supervisors may have no
+//            company (tenant) at all here, so nothing tenant-scoped is called.
+//   * old  - /api/v1/supervisor/me/** (SupervisorService), for a server not yet upgraded.
+// [SupervisionApiResolver.resolve] asks GET /api/v1/supervision/me once per session: 200 = new,
+// 404 = old. Anything else (offline, 401, 500) is an error and is asked again next time, so a
+// network blip never locks the app into the old flow.
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'package:http/http.dart' as http;
+import 'authentication_service.dart';
+import 'plan_service.dart' show apiErrorFrom;
+import 'secure_store.dart';
+import 'valet_service.dart' show ValetApiException;
+import 'supervision_models.dart';
+import 'supervision_ping_queue.dart';
+import 'supervisor_service.dart';
+
+typedef TokenProvider = Future<String?> Function();
+
+String _dateParam(DateTime d) =>
+    '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+bool _isNetwork(Object e) =>
+    e is SocketException || e is TimeoutException || e is http.ClientException || e is HandshakeException;
+
+abstract class SupervisionApi {
+  /// true for the old /api/v1/supervisor server (checklist at check-out, no batch replay).
+  bool get isLegacy;
+
+  /// The old server can not place a late point on the timeline - only the newest is worth sending.
+  bool get supportsBatchReplay => !isLegacy;
+
+  Future<SvMe> me();
+  Future<SvVisit> checkIn(int propertyId, {required double lat, required double lng, double? accuracyM});
+  Future<SvVisit> checkOut({double? lat, double? lng, double? accuracyM, Map<String, bool>? checklist, String? notes});
+
+  /// One live point. Throws [PingSendException].
+  Future<void> ping(PingPoint p);
+
+  /// Offline replay. Throws [PingSendException].
+  Future<void> pings(List<PingPoint> batch);
+
+  /// Visits whose check-in falls between [from] and [to] (local dates, inclusive).
+  Future<List<SvVisit>> visits(DateTime from, DateTime to);
+}
+
+/// New server: /api/v1/supervision.
+class SupervisionV2Api extends SupervisionApi {
+  SupervisionV2Api({http.Client? client, TokenProvider? token, String? baseUrl})
+      : _client = client ?? http.Client(),
+        _token = token ?? SecureStore.token,
+        _base = baseUrl ?? '${AuthenticationService.apiBaseUrl}/v1/supervision';
+
+  final http.Client _client;
+  final TokenProvider _token;
+  final String _base;
+  static const Duration _timeout = Duration(seconds: 30);
+
+  @override
+  bool get isLegacy => false;
+
+  Future<Map<String, String>> _headers() async {
+    final t = await _token();
+    return {
+      'Content-Type': 'application/json',
+      'Accept': 'application/json',
+      if (t != null) 'Authorization': 'Bearer $t',
+    };
+  }
+
+  Future<dynamic> _get(String path) async {
+    final r = await _client.get(Uri.parse('$_base$path'), headers: await _headers()).timeout(_timeout);
+    if (r.statusCode != 200) throw apiErrorFrom(r);
+    return r.body.isEmpty ? null : jsonDecode(r.body);
+  }
+
+  Future<dynamic> _post(String path, Object body) async {
+    final r = await _client
+        .post(Uri.parse('$_base$path'), headers: await _headers(), body: jsonEncode(body))
+        .timeout(_timeout);
+    if (r.statusCode < 200 || r.statusCode >= 300) throw apiErrorFrom(r);
+    return r.body.isEmpty ? null : jsonDecode(r.body);
+  }
+
+  @override
+  Future<SvMe> me() async => SvMe.fromJson((await _get('/me') as Map).cast<String, dynamic>());
+
+  @override
+  Future<SvVisit> checkIn(int propertyId, {required double lat, required double lng, double? accuracyM}) async =>
+      SvVisit.fromJson((await _post('/me/check-in', {
+        'propertyId': propertyId,
+        'lat': lat,
+        'lng': lng,
+        'accuracyM': ?accuracyM,
+      }) as Map)
+          .cast<String, dynamic>());
+
+  @override
+  Future<SvVisit> checkOut({double? lat, double? lng, double? accuracyM, Map<String, bool>? checklist, String? notes}) async =>
+      SvVisit.fromJson((await _post('/me/check-out', {
+        'lat': ?lat,
+        'lng': ?lng,
+        'accuracyM': ?accuracyM,
+      }) as Map)
+          .cast<String, dynamic>());
+
+  Future<void> _send(String path, Object body) async {
+    http.Response r;
+    try {
+      r = await _client
+          .post(Uri.parse('$_base$path'), headers: await _headers(), body: jsonEncode(body))
+          .timeout(_timeout);
+    } catch (e) {
+      throw PingSendException(PingSendFailure.network, e.toString());
+    }
+    if (r.statusCode >= 200 && r.statusCode < 300) return;
+    // 401 = session expired: keep the points, they go once the token is renewed.
+    if (r.statusCode == 401 || r.statusCode == 408 || r.statusCode == 429 || r.statusCode >= 500) {
+      throw PingSendException(PingSendFailure.server, 'HTTP ${r.statusCode}');
+    }
+    throw PingSendException(PingSendFailure.rejected, apiErrorFrom(r).toString());
+  }
+
+  @override
+  Future<void> ping(PingPoint p) => _send('/me/ping', p.toJson());
+
+  @override
+  Future<void> pings(List<PingPoint> batch) => _send('/me/pings', batch.map((p) => p.toJson()).toList());
+
+  @override
+  Future<List<SvVisit>> visits(DateTime from, DateTime to) async {
+    final data = await _get('/me/visits?from=${_dateParam(from)}&to=${_dateParam(to)}');
+    final list = data is List ? data : (data is Map && data['items'] is List ? data['items'] as List : const []);
+    return list.whereType<Map>().map((e) => SvVisit.fromJson(e.cast<String, dynamic>())).toList();
+  }
+}
+
+/// Old server: adapts SupervisorService (/api/v1/supervisor/me) to [SupervisionApi].
+class LegacySupervisionApi extends SupervisionApi {
+  LegacySupervisionApi([SupervisorService? service]) : _svc = service ?? SupervisorService();
+  final SupervisorService _svc;
+
+  @override
+  bool get isLegacy => true;
+
+  static SvVisit _visit(SupervisorVisit v) => SvVisit(
+        id: v.id,
+        propertyId: v.locationId,
+        propertyName: v.locationName,
+        checkInAt: v.checkInAt,
+        checkOutAt: v.checkOutAt,
+        checkInOnSite: v.checkInOnSite,
+        checkInDistanceM: v.checkInDistanceM,
+        minutesOutside: v.offSiteMinutes,
+        minutesOnSite: v.checkOutAt == null ? null : (v.durationMinutes - v.offSiteMinutes).clamp(0, 1 << 30),
+        serverDurationMinutes: v.durationMinutes,
+      );
+
+  static SvMe fromLegacy(SupervisorMe m) {
+    final parts = m.name.trim().split(RegExp(r'\s+'));
+    return SvMe(
+      person: SvPerson(id: 0, firstName: parts.isEmpty ? '' : parts.first, lastName: parts.length > 1 ? parts.sublist(1).join(' ') : ''),
+      properties: m.sites
+          .map((s) => SvProperty(id: s.id, name: s.name, client: s.code, lat: s.lat, lng: s.lng, radiusM: m.geofenceRadiusM))
+          .toList(),
+      openVisit: m.openVisit == null ? null : _visit(m.openVisit!),
+      // The old server never refused an off-site check-in; it only noted the distance.
+      settings: SvSettings(pingIntervalSec: m.pingIntervalSec, requireOnSiteCheckIn: false),
+    );
+  }
+
+  @override
+  Future<SvMe> me() async => fromLegacy(await _svc.me());
+
+  @override
+  Future<SvVisit> checkIn(int propertyId, {required double lat, required double lng, double? accuracyM}) async =>
+      _visit(await _svc.checkIn(propertyId, lat: lat, lng: lng, accuracyM: accuracyM));
+
+  @override
+  Future<SvVisit> checkOut({double? lat, double? lng, double? accuracyM, Map<String, bool>? checklist, String? notes}) async =>
+      _visit(await _svc.checkOut(lat: lat, lng: lng, checklist: checklist ?? const {}, notes: notes));
+
+  @override
+  Future<void> ping(PingPoint p) async {
+    try {
+      await _svc.ping(p.lat, p.lng, p.accuracyM);
+    } on ValetApiException catch (e) {
+      throw PingSendException(PingSendFailure.rejected, e.toString());
+    } catch (e) {
+      throw PingSendException(_isNetwork(e) ? PingSendFailure.network : PingSendFailure.server, e.toString());
+    }
+  }
+
+  /// No batch endpoint on the old server, and it would stamp every point "now": send the newest only.
+  @override
+  Future<void> pings(List<PingPoint> batch) async {
+    if (batch.isEmpty) return;
+    await ping(batch.last);
+  }
+
+  @override
+  Future<List<SvVisit>> visits(DateTime from, DateTime to) async {
+    final start = DateTime(from.year, from.month, from.day);
+    final end = DateTime(to.year, to.month, to.day).add(const Duration(days: 1));
+    return (await _svc.myVisits())
+        .map(_visit)
+        .where((v) => !v.checkInAt.isBefore(start) && v.checkInAt.isBefore(end))
+        .toList();
+  }
+}
+
+/// Which server flavour a GET /api/v1/supervision/me status code means.
+enum SupervisionFlavor { v2, legacy }
+
+/// 200 -> new API; 404 (route not there) -> old API; anything else -> unknown (null): an error to
+/// show and ask again, never a reason to switch flows.
+SupervisionFlavor? flavorForStatus(int statusCode) {
+  if (statusCode == 200) return SupervisionFlavor.v2;
+  if (statusCode == 404) return SupervisionFlavor.legacy;
+  return null;
+}
+
+class SupervisionApiResolver {
+  SupervisionApiResolver({http.Client? client, TokenProvider? token, String? apiBase, SupervisionApi Function()? legacyFactory})
+      : _client = client ?? http.Client(),
+        _token = token ?? SecureStore.token,
+        _apiBase = apiBase ?? AuthenticationService.apiBaseUrl,
+        _legacyFactory = legacyFactory ?? (() => LegacySupervisionApi());
+
+  final http.Client _client;
+  final TokenProvider _token;
+  final String _apiBase;
+  final SupervisionApi Function() _legacyFactory;
+
+  SupervisionApi? _api;
+  SupervisionApi? get current => _api;
+
+  void reset() => _api = null;
+
+  /// The API to use, detected once per session. Also returns the /me already fetched by the
+  /// probe on a new server so the caller does not ask twice.
+  Future<(SupervisionApi, SvMe?)> resolve() async {
+    if (_api != null) return (_api!, null);
+    final t = await _token();
+    final r = await _client.get(Uri.parse('$_apiBase/v1/supervision/me'), headers: {
+      'Accept': 'application/json',
+      if (t != null) 'Authorization': 'Bearer $t',
+    }).timeout(const Duration(seconds: 30));
+    switch (flavorForStatus(r.statusCode)) {
+      case SupervisionFlavor.v2:
+        final api = SupervisionV2Api(client: _client, token: _token, baseUrl: '$_apiBase/v1/supervision');
+        _api = api;
+        return (api, SvMe.fromJson((jsonDecode(r.body) as Map).cast<String, dynamic>()));
+      case SupervisionFlavor.legacy:
+        final api = _legacyFactory();
+        _api = api;
+        return (api, null);
+      case null:
+        throw apiErrorFrom(r);
+    }
+  }
+}

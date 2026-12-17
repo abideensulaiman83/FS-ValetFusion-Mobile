@@ -17,6 +17,7 @@ import 'staff/ar_driver.dart';
 import 'staff/ar_parking.dart';
 import 'staff/ar_reports.dart';
 import 'staff/ar_shop.dart';
+import 'staff/ar_supervisor.dart';
 
 class LocaleController {
   LocaleController._();
@@ -46,7 +47,15 @@ String tr(BuildContext context, String en, [Map<String, Object?> args = const {}
   return text;
 }
 
-const List<Map<String, String>> _arMaps = [_ar, arDesk, arDriver, arParking, arAdmin, arPremium, arCustomer, arReports, arShop];
+/// [tr] without a BuildContext (e.g. the Android foreground-service notification), following the
+/// language picked in the app (English when none was picked - same as MaterialApp's locale).
+String trNow(String en, [Map<String, Object?> args = const {}]) {
+  var text = LocaleController.locale.value?.languageCode == 'ar' ? (_lookupAr(en) ?? en) : en;
+  args.forEach((k, v) => text = text.replaceAll('{$k}', '${v ?? ''}'));
+  return text;
+}
+
+const List<Map<String, String>> _arMaps = [_ar, arDesk, arDriver, arParking, arAdmin, arPremium, arCustomer, arReports, arShop, arSupervisor];
 
 String? _lookupAr(String en) {
   for (final m in _arMaps) {
