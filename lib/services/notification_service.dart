@@ -11,6 +11,10 @@
 //      priority messages (type, title, body, ticketNo, parkingVehicleId). Enabled only when
 //      android/app/google-services.json is present; Firebase.initializeApp() fails otherwise and
 //      we simply carry on without push.
+// Supervisor reminders (SUPERVISION_LEFT_SITE, SUPERVISION_BREAK_OVER, data {type, propertyId})
+// get their text here when the server sends none, in the language picked in the app. In the
+// foreground the supervisor screen shows them as a banner instead of a notification; tapping one
+// opens the supervisor home (main.dart).
 import 'dart:async';
 import 'dart:convert';
 import 'dart:developer' as developer;
@@ -20,9 +24,11 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:http/http.dart' as http;
+import '../l10n/app_strings.dart';
 import 'authentication_service.dart';
 import 'live_alerts.dart';
 import 'secure_store.dart';
+import 'supervision_logic.dart';
 
 /// One alert, from either path. [type] matches the backend's push types:
 /// DELIVERY_ASSIGNED, ETA_CHECK_IN (driver); ON_THE_WAY, ETA_UPDATED, ARRIVED (customer).
@@ -32,6 +38,7 @@ class AppAlert {
   final String body;
   final int? parkingVehicleId;
   final String? ticketNo;
+  final int? propertyId; // supervisor reminders
   final bool tapped; // true when the user opened the app from the notification
 
   AppAlert({
@@ -40,19 +47,38 @@ class AppAlert {
     required this.body,
     this.parkingVehicleId,
     this.ticketNo,
+    this.propertyId,
     this.tapped = false,
   });
 
   factory AppAlert.fromData(Map<String, dynamic> data, {bool tapped = false}) {
+    final kind = supervisionPushKind(data);
+    var title = '${data['title'] ?? ''}';
+    var body = '${data['body'] ?? ''}';
+    if (kind != null) {
+      // The server may send only {type, propertyId}: word it here, in the app's language.
+      final property = '${data['propertyName'] ?? ''}'.trim();
+      if (title.isEmpty) title = kind == SvPushKind.leftSite ? trNow('Outside your property') : trNow('Break time is over');
+      if (body.isEmpty) {
+        body = kind == SvPushKind.leftSite
+            ? (property.isEmpty
+                ? trNow('You are outside the property. Please return or check out.')
+                : trNow('You are outside {property}. Please return or check out.', {'property': property}))
+            : trNow('Your break time is over. Please end your break in the app.');
+      }
+    }
     return AppAlert(
       type: '${data['type'] ?? ''}',
-      title: '${data['title'] ?? 'Valet Fusion'}',
-      body: '${data['body'] ?? ''}',
+      title: title.isEmpty ? 'Valet Fusion' : title,
+      body: body,
       parkingVehicleId: int.tryParse('${data['parkingVehicleId'] ?? ''}'),
       ticketNo: data['ticketNo']?.toString(),
+      propertyId: pushPropertyId(data),
       tapped: tapped,
     );
   }
+
+  bool get isSupervision => supervisionPushKind({'type': type}) != null;
 
   Map<String, dynamic> toData() => {
         'type': type,
@@ -60,13 +86,18 @@ class AppAlert {
         'body': body,
         if (parkingVehicleId != null) 'parkingVehicleId': '$parkingVehicleId',
         if (ticketNo != null) 'ticketNo': ticketNo,
+        if (propertyId != null) 'propertyId': '$propertyId',
       };
 
   /// Types that should pop over whatever is showing (max-priority heads-up with sound, shown on
   /// the lock screen). Not a full-screen intent: Google Play restricts those to calling/alarm
   /// apps (Android 14+), so a store build must not rely on them.
   bool get urgent =>
-      type == 'ETA_CHECK_IN' || type == 'DELIVERY_ASSIGNED' || type == 'ARRIVED' || type == 'DISPATCH_OVERDUE';
+      type == 'ETA_CHECK_IN' ||
+      type == 'DELIVERY_ASSIGNED' ||
+      type == 'ARRIVED' ||
+      type == 'DISPATCH_OVERDUE' ||
+      isSupervision;
 }
 
 const String _channelId = 'valet_alerts';
@@ -123,6 +154,10 @@ Future<void> firebaseBackgroundHandler(RemoteMessage message) async {
   try {
     await Firebase.initializeApp();
     await _initLocal();
+    // Separate isolate: read the language picked in the app for the supervisor reminder text.
+    try {
+      await LocaleController.load();
+    } catch (_) {}
     await _showLocal(AppAlert.fromData(message.data));
   } catch (e) {
     developer.log('Background push failed: $e');
@@ -141,6 +176,10 @@ class NotificationService {
   /// Every alert that reaches the running app - pushes received in the foreground, and taps on
   /// notifications. DeliveryTracker listens for ETA_CHECK_IN / DELIVERY_ASSIGNED here.
   Stream<AppAlert> get alerts => _alerts.stream;
+
+  /// Set while the supervisor home is on screen: it shows supervisor reminders as an in-app
+  /// banner, so no notification goes to the shade for them then, and a tap needs no navigation.
+  static bool supervisorScreenActive = false;
 
   bool _initialized = false;
   bool _pushEnabled = false;
@@ -178,7 +217,7 @@ class NotificationService {
         final alert = AppAlert.fromData(message.data);
         _alerts.add(alert);
         // Still show it in the shade - the driver may be looking at the map, not the app.
-        _showLocal(alert);
+        if (!(alert.isSupervision && supervisorScreenActive)) _showLocal(alert);
       });
       FirebaseMessaging.onMessageOpenedApp.listen((message) {
         _alerts.add(AppAlert.fromData(message.data, tapped: true));

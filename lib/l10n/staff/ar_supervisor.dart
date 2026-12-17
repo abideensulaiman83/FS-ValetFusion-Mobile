@@ -102,4 +102,157 @@ const Map<String, String> arSupervisor = {
   'ValetFusion - checked in at {property}': 'ValetFusion - مسجّل الحضور في {property}',
   'Your visit is being recorded until you check out.': 'يتم تسجيل زيارتك حتى تسجّل الانصراف.',
   'Supervisor visit': 'زيارة المشرف',
+
+  // ---- 1.3.21 supervisor v2 -----------------------------------------------------------------
+  // Header / quick contact
+  'Call my manager': 'الاتصال بمديري',
+  'Call {name}': 'الاتصال بـ {name}',
+  'Change profile photo': 'تغيير صورة الملف الشخصي',
+  'Loading...': 'جارٍ التحميل...',
+
+  // Check-in photo (selfie)
+  'Check-in photo': 'صورة تسجيل الحضور',
+  'A photo is required to check in.': 'الصورة مطلوبة لتسجيل الحضور.',
+  'A photo of you is taken when you check in.': 'تُلتقط صورة لك عند تسجيل الحضور.',
+  'Add photo': 'إضافة صورة',
+  'Remove photo': 'إزالة الصورة',
+  'Make sure your face is clear. This photo is sent with your check-in at {property}.':
+      'تأكد من وضوح وجهك. تُرسل هذه الصورة مع تسجيل حضورك في {property}.',
+  'Retake': 'إعادة الالتقاط',
+  'Use photo': 'استخدام الصورة',
+
+  // Profile photo
+  'Profile photo': 'صورة الملف الشخصي',
+  'Take a photo': 'التقاط صورة',
+  'Choose from gallery': 'اختيار من المعرض',
+  'Profile photo updated.': 'تم تحديث صورة الملف الشخصي.',
+  'This photo could not be read. Try another one.': 'تعذّرت قراءة هذه الصورة. جرّب صورة أخرى.',
+  'Move and zoom': 'حرّك وكبّر',
+
+  // Offline check-in
+  'No signal - your check-in at {property} is saved and will be sent when you are back online.':
+      'لا توجد إشارة - تم حفظ تسجيل حضورك في {property} وسيُرسل عند عودة الاتصال.',
+  'Your check-in could not be sent': 'تعذّر إرسال تسجيل حضورك',
+  'The server refused the saved check-in: {reason}. Check in again.': 'رفض الخادم تسجيل الحضور المحفوظ: {reason}. سجّل الحضور مرة أخرى.',
+  'Cancel this check-in?': 'إلغاء تسجيل الحضور هذا؟',
+  'The check-in at {property} saved on this phone is deleted and not sent.':
+      'سيتم حذف تسجيل الحضور في {property} المحفوظ على هذا الهاتف ولن يُرسل.',
+  'Delete check-in': 'حذف تسجيل الحضور',
+  'Check-in waiting to send': 'تسجيل حضور بانتظار الإرسال',
+  '{n} points waiting': '{n} نقطة بانتظار الإرسال',
+  'Sending saved data': 'جارٍ إرسال البيانات المحفوظة',
+  'You are offline': 'أنت غير متصل',
+  'Check-ins and your position are saved on this phone and sent when you are back online.':
+      'يتم حفظ تسجيلات الحضور وموقعك على هذا الهاتف وإرسالها عند عودة الاتصال.',
+  'Checked in at {property} - waiting to send': 'تم تسجيل الحضور في {property} - بانتظار الإرسال',
+  'Saved on this phone at {time}. It is sent as soon as you are online.': 'حُفظ على هذا الهاتف الساعة {time}. سيُرسل فور عودة الاتصال.',
+  'Waiting to send': 'بانتظار الإرسال',
+  'Checked in {time} (GPS ±{a} m)': 'سُجّل الحضور {time} (دقة GPS ±{a} م)',
+
+  // Left the property
+  'Outside your property': 'أنت خارج موقعك',
+  'You are {d} from {property} - return or check out.': 'أنت على بُعد {d} من {property} - عُد أو سجّل الانصراف.',
+  'You are outside {property}. Please return or check out.': 'أنت خارج {property}. يرجى العودة أو تسجيل الانصراف.',
+  'You are outside the property. Please return or check out.': 'أنت خارج الموقع. يرجى العودة أو تسجيل الانصراف.',
+  "I'm on a break": 'أنا في استراحة',
+
+  // Arrival suggestion
+  "You're at {property} - check in?": 'أنت في {property} - هل تريد تسجيل الحضور؟',
+  '{d} from the entrance point': 'على بُعد {d} من نقطة الموقع',
+
+  // Break
+  'Break': 'استراحة',
+  'On a break': 'في استراحة',
+  'On a break - {reason}': 'في استراحة - {reason}',
+  'Start a break': 'بدء استراحة',
+  'Breaks can last up to {n} min.': 'يمكن أن تستمر الاستراحة حتى {n} دقيقة.',
+  'Prayer': 'صلاة',
+  'Meal': 'وجبة',
+  'Rest': 'راحة',
+  'Reason (optional)': 'السبب (اختياري)',
+  'Start break': 'بدء الاستراحة',
+  'End break': 'إنهاء الاستراحة',
+  'Break time': 'مدة الاستراحة',
+  'Over by {d}': 'تجاوزت بـ {d}',
+  '{d} left of {n} min': 'متبقٍ {d} من {n} دقيقة',
+  '{n} min of your break left.': 'تبقّى {n} دقيقة من استراحتك.',
+  'Your break time is over. Please end your break.': 'انتهى وقت استراحتك. يرجى إنهاء الاستراحة.',
+  'Your break time is over. Please end your break in the app.': 'انتهى وقت استراحتك. يرجى إنهاء الاستراحة من التطبيق.',
+  'Break time is over': 'انتهى وقت الاستراحة',
+  'Break started. Enjoy - tap End break when you are back.': 'بدأت الاستراحة. اضغط "إنهاء الاستراحة" عند عودتك.',
+  'Break ended.': 'انتهت الاستراحة.',
+  'Welcome back - your break lasted {d}.': 'مرحبًا بعودتك - استمرت استراحتك {d}.',
+
+  // Notes / incidents
+  'Incident': 'حادثة',
+  'Add a note': 'إضافة ملاحظة',
+  'Report an incident': 'الإبلاغ عن حادثة',
+  'What happened?': 'ماذا حدث؟',
+  'Who, what, where - and what was done about it': 'من، ماذا، أين - وما الإجراء الذي اتُّخذ',
+  'Photos ({n} of {max})': 'الصور ({n} من {max})',
+  'Camera': 'الكاميرا',
+  'Gallery': 'المعرض',
+  'Send incident report': 'إرسال بلاغ الحادثة',
+  'Save note': 'حفظ الملاحظة',
+  'Write what happened first.': 'اكتب ما حدث أولًا.',
+  'No connection. Your note is still here - try again when you have signal.':
+      'لا يوجد اتصال. ملاحظتك ما زالت هنا - حاول مرة أخرى عند توفر الإشارة.',
+  'Incident reported.': 'تم الإبلاغ عن الحادثة.',
+  'Note saved.': 'تم حفظ الملاحظة.',
+  "Today's notes": 'ملاحظات اليوم',
+  '{n} sent': 'أُرسل {n}',
+  'Notes and incidents': 'الملاحظات والحوادث',
+  'No notes for this visit.': 'لا توجد ملاحظات لهذه الزيارة.',
+  '{n} notes': '{n} ملاحظات',
+  '{n} incidents': '{n} حوادث',
+
+  // Today's plan
+  "Today's plan": 'خطة اليوم',
+  '{done} of {total} visited': 'تمت زيارة {done} من {total}',
+  'Any time': 'أي وقت',
+  'Scheduled {time}': 'موعد {time}',
+  'You are here now': 'أنت هنا الآن',
+  'Visited': 'تمت الزيارة',
+  'Visited today': 'تمت الزيارة اليوم',
+  'Not visited yet': 'لم تتم الزيارة بعد',
+
+  // Property list
+  '{n} assigned': '{n} موقعًا معيّنًا',
+  '{n} of {total} match': '{n} من {total} مطابق',
+  'Distance': 'المسافة',
+  'Name': 'الاسم',
+  'Nearest first': 'الأقرب أولًا',
+  'A to Z': 'أبجديًا',
+  'Search name, client, address or area': 'ابحث بالاسم أو العميل أو العنوان أو المنطقة',
+  'All areas': 'كل المناطق',
+  'No property matches your search.': 'لا يوجد موقع يطابق بحثك.',
+  'Show more ({n} left)': 'عرض المزيد (متبقٍ {n})',
+  'Property details': 'تفاصيل الموقع',
+
+  // Property details
+  '{d} away': 'على بُعد {d}',
+  'You are inside the check-in radius ({r} m).': 'أنت داخل نطاق تسجيل الحضور ({r} م).',
+  'Check-in radius {r} m': 'نطاق تسجيل الحضور {r} م',
+  'Address': 'العنوان',
+  'Area': 'المنطقة',
+  'Opening hours': 'ساعات العمل',
+  'Site contact': 'جهة الاتصال في الموقع',
+  'Call': 'اتصال',
+  'Navigate': 'الاتجاهات',
+  'Navigate with': 'الاتجاهات باستخدام',
+  'Check in here': 'تسجيل الحضور هنا',
+  'No app on this phone can open this.': 'لا يوجد تطبيق على هذا الهاتف يمكنه فتح هذا.',
+
+  // History (month)
+  'Previous month': 'الشهر السابق',
+  'Next month': 'الشهر التالي',
+  'Days worked': 'أيام العمل',
+  'Visits': 'الزيارات',
+  'Outside the radius': 'خارج النطاق',
+  'No visits this month.': 'لا توجد زيارات هذا الشهر.',
+  'Checked out': 'تسجيل الانصراف',
+  'On site': 'في الموقع',
+  'Check-in position': 'موقع تسجيل الحضور',
+  '{m} m away': 'على بُعد {m} م',
+  'Off-site': 'خارج الموقع',
 };

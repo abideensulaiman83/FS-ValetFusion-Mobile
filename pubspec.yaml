@@ -36,6 +36,9 @@ dependencies:
   flutter_dotenv: ^6.0.1
   mobile_scanner: ^7.4.3
   image_picker: ^1.1.2
+  # Supervisor profile photo: square crop + JPEG re-encode (pure Dart; already in the lock file
+  # through flutter_launcher_icons, so no new native code).
+  image: ^4.13.1
   flutter_map: ^8.3.2
   latlong2: ^0.10.1
   geolocator: ^14.1.2

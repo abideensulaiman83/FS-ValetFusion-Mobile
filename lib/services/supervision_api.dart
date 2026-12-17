@@ -12,6 +12,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:http/http.dart' as http;
+import 'package:http_parser/http_parser.dart' show MediaType;
 import 'authentication_service.dart';
 import 'plan_service.dart' show apiErrorFrom;
 import 'secure_store.dart';
@@ -28,6 +29,30 @@ String _dateParam(DateTime d) =>
 bool _isNetwork(Object e) =>
     e is SocketException || e is TimeoutException || e is http.ClientException || e is HandshakeException;
 
+/// No signal / server unreachable (as opposed to the server refusing the request).
+bool isSupervisionNetworkError(Object e) => _isNetwork(e);
+
+/// The server could not take it now (session renewing, overloaded, down) - worth trying again.
+class SupervisionRetryLater extends ValetApiException {
+  final int statusCode;
+  SupervisionRetryLater(this.statusCode, String message) : super(message);
+}
+
+/// 401 / 408 / 429 / 5xx: keep a queued item and try later; other errors are a refusal.
+bool _retryable(int status) => status == 401 || status == 408 || status == 429 || status >= 500;
+
+Exception _httpError(http.Response r) => _retryable(r.statusCode) ? SupervisionRetryLater(r.statusCode, apiErrorFrom(r).message) : apiErrorFrom(r);
+
+/// A queued check-in stays queued on these (no signal, or the server could not take it now).
+bool isSupervisionRetryable(Object e) => _isNetwork(e) || e is SupervisionRetryLater;
+
+/// The supervisor's own extras (photo, break, notes) are not on the old server.
+class SupervisionUnsupported implements Exception {
+  const SupervisionUnsupported();
+  @override
+  String toString() => 'Not available on this server yet.';
+}
+
 abstract class SupervisionApi {
   /// true for the old /api/v1/supervisor server (checklist at check-out, no batch replay).
   bool get isLegacy;
@@ -35,8 +60,15 @@ abstract class SupervisionApi {
   /// The old server can not place a late point on the timeline - only the newest is worth sending.
   bool get supportsBatchReplay => !isLegacy;
 
+  /// Photo, break, notes and selfie: new server only.
+  bool get supportsExtras => !isLegacy;
+
   Future<SvMe> me();
-  Future<SvVisit> checkIn(int propertyId, {required double lat, required double lng, double? accuracyM});
+
+  /// [selfiePath] goes as the multipart file "selfie"; [at] is when the check-in was made (a
+  /// queued one arrives late).
+  Future<SvVisit> checkIn(int propertyId,
+      {required double lat, required double lng, double? accuracyM, String? selfiePath, DateTime? at});
   Future<SvVisit> checkOut({double? lat, double? lng, double? accuracyM, Map<String, bool>? checklist, String? notes});
 
   /// One live point. Throws [PingSendException].
@@ -47,6 +79,16 @@ abstract class SupervisionApi {
 
   /// Visits whose check-in falls between [from] and [to] (local dates, inclusive).
   Future<List<SvVisit>> visits(DateTime from, DateTime to);
+
+  /// POST /me/photo - the new profile photo's url.
+  Future<String?> uploadProfilePhoto(String filePath) => throw const SupervisionUnsupported();
+
+  /// POST /me/break {action: START | END, reason?}. Returns /me's break fields when sent back.
+  Future<Map<String, dynamic>?> setBreak({required bool start, String? reason}) => throw const SupervisionUnsupported();
+
+  /// POST /me/notes (multipart: type NOTE | INCIDENT, text, up to 3 photos).
+  Future<SvNote> addNote({required String type, required String text, List<String> photoPaths = const []}) =>
+      throw const SupervisionUnsupported();
 }
 
 /// New server: /api/v1/supervision.
@@ -83,22 +125,76 @@ class SupervisionV2Api extends SupervisionApi {
     final r = await _client
         .post(Uri.parse('$_base$path'), headers: await _headers(), body: jsonEncode(body))
         .timeout(_timeout);
-    if (r.statusCode < 200 || r.statusCode >= 300) throw apiErrorFrom(r);
+    if (r.statusCode < 200 || r.statusCode >= 300) throw _httpError(r);
     return r.body.isEmpty ? null : jsonDecode(r.body);
   }
 
   @override
   Future<SvMe> me() async => SvMe.fromJson((await _get('/me') as Map).cast<String, dynamic>());
 
+  /// Multipart POST; [files] maps a field name to the photo paths sent under it.
+  Future<dynamic> _multipart(String path, Map<String, String> fields, Map<String, List<String>> files) async {
+    final t = await _token();
+    final req = http.MultipartRequest('POST', Uri.parse('$_base$path'))
+      ..headers['Accept'] = 'application/json'
+      ..fields.addAll(fields);
+    if (t != null) req.headers['Authorization'] = 'Bearer $t';
+    for (final e in files.entries) {
+      for (final f in e.value) {
+        req.files.add(await http.MultipartFile.fromPath(e.key, f, contentType: MediaType('image', 'jpeg')));
+      }
+    }
+    final r = await http.Response.fromStream(await _client.send(req).timeout(const Duration(seconds: 60)));
+    if (r.statusCode < 200 || r.statusCode >= 300) throw _httpError(r);
+    return r.body.isEmpty ? null : jsonDecode(r.body);
+  }
+
   @override
-  Future<SvVisit> checkIn(int propertyId, {required double lat, required double lng, double? accuracyM}) async =>
-      SvVisit.fromJson((await _post('/me/check-in', {
+  Future<SvVisit> checkIn(int propertyId,
+      {required double lat, required double lng, double? accuracyM, String? selfiePath, DateTime? at}) async {
+    final body = checkInFields(propertyId, lat: lat, lng: lng, accuracyM: accuracyM, at: at);
+    // JSON when there is no photo (also what an older new-API server understands).
+    final data = selfiePath == null
+        ? await _post('/me/check-in', body)
+        : await _multipart('/me/check-in', body.map((k, v) => MapEntry(k, '$v')), {
+            'selfie': [selfiePath]
+          });
+    return SvVisit.fromJson((data as Map).cast<String, dynamic>());
+  }
+
+  /// The check-in form fields (also used as the JSON body).
+  static Map<String, Object> checkInFields(int propertyId, {required double lat, required double lng, double? accuracyM, DateTime? at}) => {
         'propertyId': propertyId,
         'lat': lat,
         'lng': lng,
         'accuracyM': ?accuracyM,
-      }) as Map)
-          .cast<String, dynamic>());
+        'at': ?at?.toUtc().toIso8601String(),
+      };
+
+  @override
+  Future<String?> uploadProfilePhoto(String filePath) async {
+    final data = await _multipart('/me/photo', const {}, {
+      'file': [filePath]
+    });
+    return data is Map ? data['photoUrl'] as String? : null;
+  }
+
+  @override
+  Future<Map<String, dynamic>?> setBreak({required bool start, String? reason}) async {
+    final data = await _post('/me/break', {
+      'action': start ? 'START' : 'END',
+      if (start && reason != null && reason.trim().isNotEmpty) 'reason': reason.trim(),
+    });
+    return data is Map ? data.cast<String, dynamic>() : null;
+  }
+
+  @override
+  Future<SvNote> addNote({required String type, required String text, List<String> photoPaths = const []}) async {
+    final data = await _multipart('/me/notes', {'type': type, 'text': text}, {'photo': photoPaths.take(3).toList()});
+    return data is Map
+        ? SvNote.fromJson(data.cast<String, dynamic>())
+        : SvNote(type: type, text: text, at: DateTime.now(), localPhotoPaths: photoPaths);
+  }
 
   @override
   Future<SvVisit> checkOut({double? lat, double? lng, double? accuracyM, Map<String, bool>? checklist, String? notes}) async =>
@@ -177,8 +273,10 @@ class LegacySupervisionApi extends SupervisionApi {
   @override
   Future<SvMe> me() async => fromLegacy(await _svc.me());
 
+  /// The old server takes no photo and stamps the check-in "now".
   @override
-  Future<SvVisit> checkIn(int propertyId, {required double lat, required double lng, double? accuracyM}) async =>
+  Future<SvVisit> checkIn(int propertyId,
+          {required double lat, required double lng, double? accuracyM, String? selfiePath, DateTime? at}) async =>
       _visit(await _svc.checkIn(propertyId, lat: lat, lng: lng, accuracyM: accuracyM));
 
   @override

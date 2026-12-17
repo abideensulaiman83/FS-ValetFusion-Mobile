@@ -25,7 +25,8 @@ class _FakeLegacy extends SupervisionApi {
   @override
   Future<SvMe> me() async => const SvMe(person: SvPerson(id: 0, firstName: 'Old', lastName: ''), properties: [], settings: SvSettings());
   @override
-  Future<SvVisit> checkIn(int propertyId, {required double lat, required double lng, double? accuracyM}) => throw UnimplementedError();
+  Future<SvVisit> checkIn(int propertyId, {required double lat, required double lng, double? accuracyM, String? selfiePath, DateTime? at}) =>
+      throw UnimplementedError();
   @override
   Future<SvVisit> checkOut({double? lat, double? lng, double? accuracyM, Map<String, bool>? checklist, String? notes}) =>
       throw UnimplementedError();

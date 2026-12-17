@@ -27,6 +27,8 @@ import 'services/app_update_service.dart';
 import 'services/notification_service.dart';
 import 'services/plan_service.dart';
 import 'services/offline_queue.dart';
+import 'services/secure_store.dart';
+import 'services/supervision_logic.dart' show routeForPush;
 import 'theme/app_theme.dart';
 
 // import 'pages/vehicle_make_page.dart';
@@ -74,9 +76,23 @@ Future<void> main() async {
 
   // Any call refused with PLAN_REQUIRED shows the "Part of Premium" sheet, wherever it came from.
   PlanController.onBlocked = presentPlanRequired;
+  NotificationService.instance.alerts.listen(_openSupervisorHomeOnTap);
   WidgetsBinding.instance.addObserver(_ResumeChecks());
 
   runApp(const MyApp());
+}
+
+/// A tapped supervisor reminder (left the property / break over) opens the supervisor home. On a
+/// cold start the splash routes a signed-in supervisor there anyway, so wait for it first.
+void _openSupervisorHomeOnTap(AppAlert alert) {
+  if (!alert.tapped) return;
+  final route = routeForPush(alert.toData());
+  if (route == null || NotificationService.supervisorScreenActive) return;
+  Future.delayed(const Duration(seconds: 3), () async {
+    if (NotificationService.supervisorScreenActive) return;
+    if (await SecureStore.token() == null) return;
+    NotificationService.navigatorKey.currentState?.pushNamed(route);
+  });
 }
 
 /// When the app comes back to the front: refresh the plan (a trial may have ended) and re-check

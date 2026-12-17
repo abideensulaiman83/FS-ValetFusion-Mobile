@@ -20,15 +20,26 @@ int? _i(dynamic v) => v is num ? v.toInt() : (v is String ? int.tryParse(v) : nu
 String _s(dynamic v) => v == null ? '' : v.toString();
 String? _sn(dynamic v) => v == null || v.toString().trim().isEmpty ? null : v.toString();
 
+bool? _b(dynamic v) => v is bool ? v : (v == 'true' ? true : (v == 'false' ? false : null));
+List<Map<String, dynamic>> _maps(dynamic v) =>
+    v is List ? v.whereType<Map>().map((e) => e.cast<String, dynamic>()).toList() : const [];
+
 class SvPerson {
   final int id;
   final String firstName;
   final String lastName;
   final String? designation;
   final String? groupName;
-  const SvPerson({required this.id, required this.firstName, required this.lastName, this.designation, this.groupName});
+  final String? photoUrl;
+  const SvPerson({required this.id, required this.firstName, required this.lastName, this.designation, this.groupName, this.photoUrl});
 
   String get fullName => [firstName, lastName].where((p) => p.trim().isNotEmpty).join(' ');
+
+  /// "SA" for Sara Ali; '' when there is no name.
+  String get initials => fullName.split(' ').where((w) => w.isNotEmpty).take(2).map((w) => w[0].toUpperCase()).join();
+
+  SvPerson copyWith({String? photoUrl}) => SvPerson(
+      id: id, firstName: firstName, lastName: lastName, designation: designation, groupName: groupName, photoUrl: photoUrl ?? this.photoUrl);
 
   factory SvPerson.fromJson(Map<String, dynamic> j) => SvPerson(
         id: _i(j['id']) ?? 0,
@@ -36,6 +47,116 @@ class SvPerson {
         lastName: _s(j['lastName']),
         designation: _sn(j['designation']),
         groupName: _sn(j['groupName']),
+        photoUrl: _sn(j['photoUrl']),
+      );
+}
+
+/// Someone the supervisor can call (manager / division head). Only exists with a phone number.
+class SvContact {
+  final String? name;
+  final String phone;
+  final String? role;
+  const SvContact({this.name, required this.phone, this.role});
+
+  /// From {name, phone, role} (or mobile / designation); null without a phone.
+  static SvContact? fromJson(dynamic j) {
+    if (j is! Map) return null;
+    final phone = _sn(j['phone']) ?? _sn(j['mobile']) ?? _sn(j['contactPhone']);
+    if (phone == null) return null;
+    return SvContact(
+        name: _sn(j['name']) ?? _sn(j['fullName']) ?? _sn(j['contactName']), phone: phone, role: _sn(j['role']) ?? _sn(j['designation']));
+  }
+
+  /// Flat keys, e.g. settings {managerName, managerPhone}.
+  static SvContact? fromFlat(Map<String, dynamic>? j, String prefix) {
+    if (j == null) return null;
+    final phone = _sn(j['${prefix}Phone']) ?? _sn(j['${prefix}Mobile']);
+    return phone == null ? null : SvContact(name: _sn(j['${prefix}Name']), phone: phone);
+  }
+}
+
+/// One line of today's plan: a property the supervisor is expected at.
+class SvPlanItem {
+  final int propertyId;
+  final String name;
+  /// As sent: "09:30", "09:30:00" or a full date-time.
+  final String? scheduledStart;
+  final bool visitedToday;
+  const SvPlanItem({required this.propertyId, required this.name, this.scheduledStart, this.visitedToday = false});
+
+  /// Local time of day of [scheduledStart], or null.
+  ({int hour, int minute})? get scheduledTime {
+    final s = scheduledStart;
+    if (s == null) return null;
+    if (s.contains('T')) {
+      final d = parseServerTime(s);
+      return d == null ? null : (hour: d.hour, minute: d.minute);
+    }
+    final m = RegExp(r'^(\d{1,2}):(\d{2})').firstMatch(s);
+    return m == null ? null : (hour: int.parse(m.group(1)!), minute: int.parse(m.group(2)!));
+  }
+
+  /// Minutes after midnight, for ordering (unscheduled last).
+  int get sortKey {
+    final t = scheduledTime;
+    return t == null ? 24 * 60 : t.hour * 60 + t.minute;
+  }
+
+  factory SvPlanItem.fromJson(Map<String, dynamic> j) => SvPlanItem(
+        propertyId: _i(j['propertyId']) ?? 0,
+        name: _s(j['name'] ?? j['propertyName']),
+        scheduledStart: _sn(j['scheduledStart']),
+        visitedToday: _b(j['visitedToday']) ?? false,
+      );
+}
+
+/// A note or incident report written during a visit.
+class SvNote {
+  final int? id;
+  final String type; // NOTE | INCIDENT
+  final String text;
+  final DateTime at;
+  final List<String> photoUrls;
+  final int? visitId;
+  /// Photos on the phone (sent, but the server did not return their urls) - shown from the files.
+  final List<String> localPhotoPaths;
+  const SvNote({this.id, required this.type, required this.text, required this.at, this.photoUrls = const [], this.visitId, this.localPhotoPaths = const []});
+
+  bool get isIncident => type == 'INCIDENT';
+  int get photoCount => photoUrls.isNotEmpty ? photoUrls.length : localPhotoPaths.length;
+
+  factory SvNote.fromJson(Map<String, dynamic> j) {
+    final photos = j['photoUrls'] ?? j['photos'];
+    final type = _s(j['type']).toUpperCase();
+    return SvNote(
+      id: _i(j['id']),
+      type: type.isEmpty ? 'NOTE' : type,
+      text: _s(j['text']),
+      at: parseServerTime(j['createdAt'] ?? j['at']) ?? DateTime.now(),
+      photoUrls: photos is List ? photos.map((e) => e is Map ? _sn(e['url']) : _sn(e)).whereType<String>().toList() : const [],
+      visitId: _i(j['visitId']),
+    );
+  }
+
+  /// For the phone's own list of today's notes.
+  Map<String, dynamic> toStored() => {
+        'id': ?id,
+        'type': type,
+        'text': text,
+        'at': at.toUtc().toIso8601String(),
+        'photoUrls': photoUrls,
+        'visitId': ?visitId,
+        'localPhotoPaths': localPhotoPaths,
+      };
+
+  factory SvNote.fromStored(Map<String, dynamic> j) => SvNote(
+        id: _i(j['id']),
+        type: _s(j['type']),
+        text: _s(j['text']),
+        at: DateTime.tryParse(_s(j['at']))?.toLocal() ?? DateTime.now(),
+        photoUrls: (j['photoUrls'] as List?)?.map((e) => '$e').toList() ?? const [],
+        visitId: _i(j['visitId']),
+        localPhotoPaths: (j['localPhotoPaths'] as List?)?.map((e) => '$e').toList() ?? const [],
       );
 }
 
@@ -49,6 +170,9 @@ class SvProperty {
   final int radiusM;
   final String? openTime; // "08:00" (server LocalTime, seconds dropped for display)
   final String? closeTime;
+  final String? area;
+  final String? contactName;
+  final String? contactPhone;
   const SvProperty({
     required this.id,
     required this.name,
@@ -59,6 +183,9 @@ class SvProperty {
     this.radiusM = 200,
     this.openTime,
     this.closeTime,
+    this.area,
+    this.contactName,
+    this.contactPhone,
   });
 
   bool get hasPosition => lat != null && lng != null;
@@ -86,6 +213,9 @@ class SvProperty {
         radiusM: _i(j['radiusM']) ?? 200,
         openTime: _sn(j['openTime']),
         closeTime: _sn(j['closeTime']),
+        area: _sn(j['area']),
+        contactName: _sn(j['contactName']),
+        contactPhone: _sn(j['contactPhone']),
       );
 }
 
@@ -100,6 +230,8 @@ class SvVisit {
   final int? minutesOnSite;
   final int? minutesOutside;
   final int? serverDurationMinutes; // legacy API only
+  final String? selfieUrl;
+  final List<SvNote> notes;
 
   const SvVisit({
     required this.id,
@@ -112,6 +244,8 @@ class SvVisit {
     this.minutesOnSite,
     this.minutesOutside,
     this.serverDurationMinutes,
+    this.selfieUrl,
+    this.notes = const [],
   });
 
   bool get isOpen => checkOutAt == null;
@@ -134,17 +268,44 @@ class SvVisit {
         checkInDistanceM: _i(j['checkInDistanceM']),
         minutesOnSite: _i(j['minutesOnSite']),
         minutesOutside: _i(j['minutesOutside']),
+        selfieUrl: _sn(j['selfieUrl']) ?? _sn(j['checkInPhotoUrl']),
+        notes: _maps(j['notes']).map(SvNote.fromJson).toList(),
       );
 }
 
 class SvSettings {
   final int pingIntervalSec;
   final bool requireOnSiteCheckIn;
-  const SvSettings({this.pingIntervalSec = 60, this.requireOnSiteCheckIn = true});
+  final bool requireSelfie;
+  final bool selfServicePhoto;
+  final int maxBreakMin;
+  final int leftSiteGraceMin;
+  final int noSignalAfterMin;
+  /// Manager phone kept in the settings - used when /me has no contact of its own.
+  final SvContact? managerContact;
+  const SvSettings({
+    this.pingIntervalSec = 60,
+    this.requireOnSiteCheckIn = true,
+    this.requireSelfie = false,
+    this.selfServicePhoto = false,
+    this.maxBreakMin = 30,
+    this.leftSiteGraceMin = 5,
+    this.noSignalAfterMin = 10,
+    this.managerContact,
+  });
 
   factory SvSettings.fromJson(Map<String, dynamic>? j) => SvSettings(
         pingIntervalSec: _i(j?['pingIntervalSec']) ?? 60,
-        requireOnSiteCheckIn: j?['requireOnSiteCheckIn'] is bool ? j!['requireOnSiteCheckIn'] as bool : true,
+        requireOnSiteCheckIn: _b(j?['requireOnSiteCheckIn']) ?? true,
+        requireSelfie: _b(j?['requireSelfie']) ?? false,
+        selfServicePhoto: _b(j?['selfServicePhoto']) ?? false,
+        maxBreakMin: _i(j?['maxBreakMin']) ?? 30,
+        leftSiteGraceMin: _i(j?['leftSiteGraceMin']) ?? 5,
+        noSignalAfterMin: _i(j?['noSignalAfterMin']) ?? 10,
+        managerContact: SvContact.fromJson(j?['managerContact']) ??
+            SvContact.fromFlat(j, 'manager') ??
+            SvContact.fromFlat(j, 'divisionHead') ??
+            SvContact.fromFlat(j, 'contact'),
       );
 }
 
@@ -153,7 +314,38 @@ class SvMe {
   final List<SvProperty> properties;
   final SvVisit? openVisit;
   final SvSettings settings;
-  const SvMe({required this.person, required this.properties, this.openVisit, required this.settings});
+  final bool onBreak;
+  final DateTime? breakStartedAt;
+  final String? breakReason;
+  final List<SvPlanItem> todayPlan;
+  /// manager / divisionHead / contact from /me; null when the server sends none.
+  final SvContact? contact;
+  const SvMe({
+    required this.person,
+    required this.properties,
+    this.openVisit,
+    required this.settings,
+    this.onBreak = false,
+    this.breakStartedAt,
+    this.breakReason,
+    this.todayPlan = const [],
+    this.contact,
+  });
+
+  /// Who "Call my manager" rings: the server's contact, else the one in settings, else nobody.
+  SvContact? get quickContact => contact ?? settings.managerContact;
+
+  SvMe copyWith({SvPerson? person, bool? onBreak, DateTime? breakStartedAt, String? breakReason, bool clearBreak = false}) => SvMe(
+        person: person ?? this.person,
+        properties: properties,
+        openVisit: openVisit,
+        settings: settings,
+        onBreak: onBreak ?? this.onBreak,
+        breakStartedAt: clearBreak ? null : (breakStartedAt ?? this.breakStartedAt),
+        breakReason: clearBreak ? null : (breakReason ?? this.breakReason),
+        todayPlan: todayPlan,
+        contact: contact,
+      );
 
   SvProperty? property(int id) {
     for (final p in properties) {
@@ -172,6 +364,14 @@ class SvMe {
           .toList(),
       openVisit: ov is Map ? SvVisit.fromJson(ov.cast<String, dynamic>()) : null,
       settings: SvSettings.fromJson((j['settings'] as Map?)?.cast<String, dynamic>()),
+      onBreak: _b(j['onBreak']) ?? false,
+      breakStartedAt: parseServerTime(j['breakStartedAt']),
+      breakReason: _sn(j['breakReason']),
+      todayPlan: _maps(j['todayPlan']).map(SvPlanItem.fromJson).toList(),
+      contact: SvContact.fromJson(j['manager']) ??
+          SvContact.fromJson(j['divisionHead']) ??
+          SvContact.fromJson(j['contact']) ??
+          SvContact.fromFlat((j['person'] as Map?)?.cast<String, dynamic>(), 'manager'),
     );
   }
 }
