@@ -5,7 +5,10 @@
 // (plan B1). Guests use CustomerAuthPage.
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import '../l10n/app_strings.dart';
+import '../services/app_update_service.dart';
 import '../services/authentication_service.dart';
+import '../services/device_identity.dart';
 import '../theme/app_theme.dart';
 import 'forgot_password_page.dart';
 import 'change_password_page.dart';
@@ -29,6 +32,7 @@ class _LoginPageState extends State<LoginPage> {
   bool _keepLoggedIn = false;
   bool _loading = false;
   String _error = '';
+  LoginRefusalKind? _refusal;
   bool _biometricAvailable = false;
   bool _biometricEnabled = false;
   bool _biometricAuthenticating = false;
@@ -96,7 +100,7 @@ class _LoginPageState extends State<LoginPage> {
   Future<void> _handleLogin() async {
     if (!_formKey.currentState!.validate()) return;
     FocusScope.of(context).unfocus();
-    setState(() { _error = ''; _loading = true; });
+    setState(() { _error = ''; _refusal = null; _loading = true; });
     try {
       var response = await _authService.loginApi(
         username: _usernameController.text.trim(),
@@ -145,7 +149,14 @@ class _LoginPageState extends State<LoginPage> {
         Navigator.of(context).pushReplacementNamed(route == '/customer/home' ? '/dashboard' : route);
       }
     } catch (e) {
-      setState(() => _error = e.toString().replaceAll('Exception: ', ''));
+      setState(() {
+        if (e is LoginRefusedException) {
+          _refusal = e.kind; // a friendly card, not a red line - and nothing retries by itself
+          _error = '';
+        } else {
+          _error = e.toString().replaceAll('Exception: ', '');
+        }
+      });
       await _authService.clearStorage();
     } finally {
       if (mounted) setState(() => _loading = false);
@@ -203,6 +214,10 @@ class _LoginPageState extends State<LoginPage> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
+                            if (_refusal != null) ...[
+                              LoginRefusalCard(kind: _refusal!, onDismiss: () => setState(() => _refusal = null)),
+                              const SizedBox(height: 14),
+                            ],
                             if (_error.isNotEmpty) ...[
                               Container(
                                 padding: const EdgeInsets.all(12),
@@ -306,6 +321,58 @@ class _LoginPageState extends State<LoginPage> {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// What the supervisor sees when the server refuses this phone or this app version: an icon, a
+/// plain explanation and what to do next. No retry button - trying again cannot help until the
+/// administrator resets the phone or the app is updated.
+class LoginRefusalCard extends StatelessWidget {
+  final LoginRefusalKind kind;
+  final VoidCallback onDismiss;
+  const LoginRefusalCard({super.key, required this.kind, required this.onDismiss});
+
+  @override
+  Widget build(BuildContext context) {
+    final otherPhone = kind == LoginRefusalKind.otherPhone;
+    final color = otherPhone ? AppColors.dangerOnDark : AppColors.inkText;
+    return Container(
+      key: const ValueKey('login-refusal'),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: color.withValues(alpha: 0.45)),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Icon(otherPhone ? Icons.phonelink_lock : Icons.system_update, color: color, size: 40),
+        const SizedBox(height: 10),
+        Text(
+          otherPhone ? tr(context, 'This account is linked to another phone') : tr(context, 'Please update the app'),
+          textAlign: TextAlign.center,
+          style: const TextStyle(color: AppColors.inkText, fontSize: 16, fontWeight: FontWeight.w700),
+        ),
+        const SizedBox(height: 6),
+        Text(
+          otherPhone
+              ? tr(context, 'Your account can be used on one phone only. Please ask your administrator to reset it, then sign in again.')
+              : tr(context, 'This version of ValetFusion is too old to sign in. Update the app from the store, then sign in again.'),
+          textAlign: TextAlign.center,
+          style: const TextStyle(color: AppColors.inkText, fontSize: 13),
+        ),
+        const SizedBox(height: 12),
+        if (!otherPhone)
+          FilledButton.icon(
+            onPressed: () async {
+              final info = await AppUpdateService.check();
+              if (info.storeUrl.isNotEmpty) await AppUpdateService.openStore(info.storeUrl);
+            },
+            icon: const Icon(Icons.open_in_new),
+            label: Text(tr(context, 'Open the store')),
+          ),
+        TextButton(onPressed: onDismiss, child: Text(tr(context, 'OK'))),
+      ]),
     );
   }
 }

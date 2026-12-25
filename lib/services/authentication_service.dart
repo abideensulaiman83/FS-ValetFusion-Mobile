@@ -1,3 +1,4 @@
+import 'device_identity.dart';
 import 'delivery_tracker.dart';
 import '../config/environment.dart';
 import 'supervisor_tracker.dart';
@@ -325,6 +326,8 @@ class AuthenticationService {
         'username': username,
         'password': password,
         'locationCode': ?locationCode,
+        'deviceId': await DeviceIdentity.instance.id(),
+        'deviceName': DeviceIdentity.name(),
       };
 
       final response = await http
@@ -396,6 +399,8 @@ class AuthenticationService {
         }
         developer.log(' Error Message: $errorMessage');
         developer.log(' ========== ERROR END ==========');
+        final refusal = loginRefusalFor(response.statusCode, errorMessage);
+        if (refusal != null) throw LoginRefusedException(refusal, errorMessage);
         throw Exception(errorMessage);
       }
     } on http.ClientException catch (e) {

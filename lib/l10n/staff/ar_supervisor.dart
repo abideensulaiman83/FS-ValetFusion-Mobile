@@ -255,4 +255,74 @@ const Map<String, String> arSupervisor = {
   'Check-in position': 'موقع تسجيل الحضور',
   '{m} m away': 'على بُعد {m} م',
   'Off-site': 'خارج الموقع',
+
+  // Shift mode (1.3.22)
+  'Start your shift when you begin work. Your location is recorded until you end it.':
+      'ابدأ ورديتك عند بدء العمل. يتم تسجيل موقعك حتى تنهيها.',
+  'Start shift': 'بدء الوردية',
+  'Shift in progress': 'الوردية قيد التشغيل',
+  'Shift time': 'مدة الوردية',
+  'At {property}': 'في {property}',
+  'Unknown location': 'موقع غير معروف',
+  'Travelled {d}': 'المسافة المقطوعة {d}',
+  'End shift': 'إنهاء الوردية',
+  'End your shift?': 'إنهاء ورديتك؟',
+  'Your location stops being recorded.': 'سيتوقف تسجيل موقعك.',
+  'This will also check you out of {property}. Your location stops being recorded.':
+      'سيتم أيضًا تسجيل انصرافك من {property}. سيتوقف تسجيل موقعك.',
+  'Shift started. Your location is recorded until you end it.': 'بدأت الوردية. يتم تسجيل موقعك حتى تنهيها.',
+  'Shift ended - {d} on duty.': 'انتهت الوردية - {d} في الخدمة.',
+  'Allow location for ValetFusion to start your shift.': 'اسمح لتطبيق ValetFusion بالوصول إلى موقعك لبدء الوردية.',
+  'No signal. Connect to the internet and try again.': 'لا توجد إشارة. اتصل بالإنترنت وحاول مرة أخرى.',
+  'Your shift has ended': 'انتهت ورديتك',
+  'Head office, or the system at the end of the maximum shift length, ended your shift. Start a new shift if you are still working.':
+      'أنهى المكتب الرئيسي ورديتك، أو أنهاها النظام عند بلوغ الحد الأقصى لمدتها. ابدأ وردية جديدة إذا كنت ما زلت تعمل.',
+  'Your visit ends now. Your shift keeps being recorded.': 'تنتهي زيارتك الآن. يستمر تسجيل ورديتك.',
+  'Your shift is still on': 'ما زالت ورديتك قائمة',
+  'Logging out stops recording your shift. End your shift first if you are done.':
+      'تسجيل الخروج يوقف تسجيل ورديتك. أنهِ ورديتك أولًا إذا انتهيت من العمل.',
+  'Keep the app open on iPhone so your shift is recorded.': 'أبقِ التطبيق مفتوحًا على iPhone ليتم تسجيل ورديتك.',
+
+  // Location off during a shift / visit
+  'Location is off': 'الموقع متوقف',
+  'Location is off - your shift is not being recorded. Turn it on.': 'الموقع متوقف - لا يتم تسجيل ورديتك. قم بتشغيله.',
+  'Location is off - your visit is not being recorded. Turn it on.': 'الموقع متوقف - لا يتم تسجيل زيارتك. قم بتشغيله.',
+
+  // SOS
+  'SOS': 'استغاثة',
+  'SOS - press and hold for 2 seconds': 'استغاثة - اضغط مطولًا لمدة ثانيتين',
+  'Keep holding...': 'استمر بالضغط...',
+  'Press and hold for 2 seconds to call for help': 'اضغط مطولًا لمدة ثانيتين لطلب المساعدة',
+  'Hold the button for 2 seconds. Nothing is sent until you confirm.': 'اضغط على الزر لمدة ثانيتين. لن يُرسل شيء قبل أن تؤكد.',
+  'Send an SOS?': 'إرسال استغاثة؟',
+  'Head office is alerted at once with your current location.': 'يتم تنبيه المكتب الرئيسي فورًا بموقعك الحالي.',
+  'What is happening? (optional)': 'ماذا يحدث؟ (اختياري)',
+  'Send SOS': 'إرسال الاستغاثة',
+  'SOS sent at {time}.': 'تم إرسال الاستغاثة الساعة {time}.',
+  'SOS sent at {time}': 'تم إرسال الاستغاثة الساعة {time}',
+  'SOS waiting to send - saved at {time}': 'الاستغاثة بانتظار الإرسال - حُفظت الساعة {time}',
+  'No signal - your SOS is saved and is sent as soon as you are online.': 'لا توجد إشارة - تم حفظ الاستغاثة وسيتم إرسالها فور اتصالك بالإنترنت.',
+  'SOS not sent': 'لم يتم إرسال الاستغاثة',
+  'The server refused the SOS: {reason}. Call your manager.': 'رفض الخادم الاستغاثة: {reason}. اتصل بمديرك.',
+  'Call your manager now.': 'اتصل بمديرك الآن.',
+  'Your position is not known yet. Move outside or near a window and try again - or call your manager.':
+      'لم يتم تحديد موقعك بعد. اخرج أو اقترب من نافذة وحاول مرة أخرى - أو اتصل بمديرك.',
+
+  // Android notification + reminder
+  'ValetFusion - shift in progress': 'ValetFusion - الوردية قيد التشغيل',
+  'Your shift is being recorded until you end it.': 'يتم تسجيل ورديتك حتى تنهيها.',
+  'Shift reminder': 'تذكير بالوردية',
+  'Your shift has been on for {h} hours - end it if you are done.': 'ورديتك قائمة منذ {h} ساعة - أنهِها إذا انتهيت من العمل.',
+
+  // History
+  'Shift hours': 'ساعات الوردية',
+
+  // Sign-in refusals
+  'This account is linked to another phone': 'هذا الحساب مرتبط بهاتف آخر',
+  'Your account can be used on one phone only. Please ask your administrator to reset it, then sign in again.':
+      'يمكن استخدام حسابك على هاتف واحد فقط. اطلب من المسؤول إعادة تعيينه ثم سجّل الدخول مرة أخرى.',
+  'Please update the app': 'يرجى تحديث التطبيق',
+  'This version of ValetFusion is too old to sign in. Update the app from the store, then sign in again.':
+      'هذا الإصدار من ValetFusion قديم ولا يمكنه تسجيل الدخول. حدّث التطبيق من المتجر ثم سجّل الدخول مرة أخرى.',
+  'Open the store': 'فتح المتجر',
 };

@@ -24,6 +24,13 @@
 //    the same banner; SUPERVISION_BREAK_OVER raises the break-over one.
 //  * Break: START / END on the server; the start time is also kept on the phone for the timer.
 //  * Notes: today's notes / incidents sent from this phone are listed (kept for the day).
+//  * Shift (1.3.22): Start shift / End shift on the server. The GPS and the pings run for the whole
+//    shift, visit or not (Android foreground service "ValetFusion - shift in progress"; iPhone:
+//    app open only). The live line "At <property>" is worked out here from the assigned
+//    properties (PlaceResolver); pings are skipped while the phone sits still (PingGate) but a
+//    heartbeat goes at least every 3 intervals.
+//  * Location off during a shift / visit: reported with POST /me/health (queued offline) and shown
+//    as a red banner; SOS: POST /me/sos with the position (queued offline, retried).
 //
 // One GPS stream at a time (Android geolocator allows only one per app); check-in/out fixes
 // ([freshFix]) listen to the same stream.
@@ -46,6 +53,9 @@ import 'supervision_logic.dart';
 import 'supervision_models.dart';
 import 'supervision_photos.dart';
 import 'supervision_ping_queue.dart';
+import 'supervision_safety_queue.dart';
+import 'supervision_shift.dart';
+import 'valet_service.dart' show ValetApiException;
 
 enum _GpsMode { off, idle, tracking }
 
@@ -93,6 +103,9 @@ class LeftSiteStatus {
   int get hashCode => Object.hash(graceOver, serverAlert, distanceM?.round(), snoozedUntil);
 }
 
+/// How an SOS left the phone.
+enum SosOutcome { sent, queued }
+
 /// Outcome of tapping Check in: on the server, or kept on the phone until there is signal.
 class CheckInOutcome {
   final SvVisit? visit;
@@ -110,11 +123,20 @@ class SupervisorTracker with WidgetsBindingObserver {
 
   static const String _breakKey = 'vf_supervision_break';
   static const String _notesKey = 'vf_supervision_notes';
+  static const String _shiftLocalKey = 'vf_supervision_shift_local';
+  static const String _remindedKey = 'vf_supervision_shift_reminded';
 
   final SupervisionApiResolver resolver = SupervisionApiResolver();
   final PingQueue queue = PingQueue();
   final CheckInStore checkins = CheckInStore();
   final LeftSiteDetector _leftSite = LeftSiteDetector();
+  final HealthQueue healthQueue = HealthQueue();
+  final SosStore sosStore = SosStore();
+  final ShiftState _shiftState = ShiftState();
+  final PlaceResolver _place = PlaceResolver();
+  final PingGate _gate = PingGate();
+  final TravelMeter _travel = TravelMeter();
+  final GpsHealthState _health = GpsHealthState();
 
   SupervisionApi? get api => resolver.current;
 
@@ -132,6 +154,17 @@ class SupervisorTracker with WidgetsBindingObserver {
   /// The server said the break is over (push) - until the break ends.
   final ValueNotifier<bool> breakOverAlert = ValueNotifier(false);
   final ValueNotifier<List<SvNote>> todayNotes = ValueNotifier(const []);
+  /// The shift in progress (null = none).
+  final ValueNotifier<SvShift?> shift = ValueNotifier(null);
+  /// Property the phone is at during a shift (null = unknown location).
+  final ValueNotifier<int?> placeId = ValueNotifier(null);
+  /// Metres travelled since the shift started.
+  final ValueNotifier<double> travelledM = ValueNotifier(0);
+  /// Set when /me says the shift is over although this phone did not end it (head office / auto).
+  final ValueNotifier<DateTime?> shiftEndedByServer = ValueNotifier(null);
+  /// When the last SOS went to head office (this session).
+  final ValueNotifier<DateTime?> sosSentAt = ValueNotifier(null);
+  ValueNotifier<PendingSos?> get pendingSos => sosStore.pending;
   ValueNotifier<int> get pendingPings => queue.pending;
   ValueNotifier<PendingCheckIn?> get pendingCheckIn => checkins.pending;
 
@@ -149,14 +182,27 @@ class SupervisorTracker with WidgetsBindingObserver {
   bool _ticking = false;
   bool _pingOnNextFix = false;
   DateTime? _serverAlertAt;
+  Timer? _healthTimer;
+  Timer? _reminderTimer;
+  StreamSubscription<ServiceStatus>? _serviceSub;
+  DateTime? _shiftStartedHere;
 
-  int get _intervalSec => (me.value?.settings.pingIntervalSec ?? 60).clamp(15, 900);
+  int get _intervalSec => clampPingInterval(me.value?.settings.pingIntervalSec ?? 60);
 
   /// Checked in on the server, or waiting to send a check-in.
   bool get onDuty => visit.value != null || checkins.pending.value != null;
 
+  /// A shift is on.
+  bool get onShift => shift.value != null;
+
+  /// Something is being recorded: a shift, a visit, or a check-in waiting to be sent.
+  bool get recording => onDuty || onShift;
+
   int? get _dutyPropertyId => visit.value?.propertyId ?? checkins.pending.value?.propertyId;
   String? get _dutyPropertyName => visit.value?.propertyName ?? checkins.pending.value?.propertyName;
+
+  /// Key of the Android notification: the property while checked in, '' for a plain shift.
+  String? get _notificationKey => _dutyPropertyName ?? (onShift ? '' : null);
 
   Future<void> start() async {
     if (!_running) {
@@ -164,6 +210,8 @@ class SupervisorTracker with WidgetsBindingObserver {
       WidgetsBinding.instance.addObserver(this);
       await queue.load();
       await checkins.load();
+      await healthQueue.load();
+      await sosStore.load();
       await _loadNotes();
       _alertSub = NotificationService.instance.alerts.listen(_onAlert);
       _connectivitySub = Connectivity().onConnectivityChanged.listen((results) {
@@ -173,6 +221,10 @@ class SupervisorTracker with WidgetsBindingObserver {
       try {
         final now = await Connectivity().checkConnectivity();
         online.value = now.any((r) => r != ConnectivityResult.none);
+      } catch (_) {}
+      _healthTimer = Timer.periodic(const Duration(seconds: 20), (_) => unawaited(_healthCheck()));
+      try {
+        _serviceSub = Geolocator.getServiceStatusStream().listen((_) => unawaited(_healthCheck()), onError: (Object _) {});
       } catch (_) {}
       // Supervisors get reminders by push - make sure this phone is registered (also without a
       // company; the login already does it, this covers a session restored from an older build).
@@ -190,15 +242,31 @@ class SupervisorTracker with WidgetsBindingObserver {
     _connectivitySub = null;
     await _alertSub?.cancel();
     _alertSub = null;
+    _healthTimer?.cancel();
+    _healthTimer = null;
+    _reminderTimer?.cancel();
+    _reminderTimer = null;
+    await _serviceSub?.cancel();
+    _serviceSub = null;
     await _setMode(_GpsMode.off);
     resolver.reset();
     await queue.clear();
+    await healthQueue.clear();
+    await sosStore.clear();
+    sosStore.lastRejection.value = null;
+    _shiftState.clear();
+    shift.value = null;
+    shiftEndedByServer.value = null;
+    sosSentAt.value = null;
+    _resetShiftLocal();
     await discardKeptPhoto(checkins.pending.value?.selfiePath);
     await checkins.clear();
     checkins.lastRejection.value = null;
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_breakKey);
     await prefs.remove(_notesKey);
+    await prefs.remove(_shiftLocalKey);
+    await prefs.remove(_remindedKey);
     me.value = null;
     visit.value = null;
     position.value = null;
@@ -215,7 +283,7 @@ class SupervisorTracker with WidgetsBindingObserver {
     switch (state) {
       case AppLifecycleState.resumed:
         _foreground = true;
-        _pingOnNextFix = onDuty;
+        _pingOnNextFix = recording;
         refresh().catchError((Object e) => developer.log('Supervisor refresh on resume failed: $e'));
         break;
       case AppLifecycleState.paused:
@@ -245,8 +313,10 @@ class SupervisorTracker with WidgetsBindingObserver {
     }
     visit.value = m.openVisit;
     if (previous?.id != m.openVisit?.id) _resetLeftSite();
+    await _syncShift(m);
     await _syncBreak(m);
     await _applyMode();
+    _reportHealth(access.value == LocationAccess.granted);
     unawaited(flushQueue());
   }
 
@@ -268,14 +338,14 @@ class SupervisorTracker with WidgetsBindingObserver {
 
   _GpsMode get _desiredMode {
     if (!_running || access.value != LocationAccess.granted) return _GpsMode.off;
-    if (onDuty && (_foreground || backgroundAllowed)) return _GpsMode.tracking;
+    if (recording && (_foreground || backgroundAllowed)) return _GpsMode.tracking;
     return _foreground ? _GpsMode.idle : _GpsMode.off;
   }
 
   Future<void> _applyMode() => _setMode(_desiredMode);
 
   Future<void> _setMode(_GpsMode mode) async {
-    final propertyName = _dutyPropertyName;
+    final propertyName = _notificationKey;
     if (mode == _mode && (mode != _GpsMode.tracking || propertyName == _trackingProperty)) return;
     _pingTimer?.cancel();
     _pingTimer = null;
@@ -293,9 +363,10 @@ class SupervisorTracker with WidgetsBindingObserver {
           position.value = p;
           _fixes.add(p);
           _checkLeftSite(p);
+          if (onShift) _updatePlace(p);
           if (_pingOnNextFix && _mode == _GpsMode.tracking) {
             _pingOnNextFix = false;
-            unawaited(_tick());
+            unawaited(_tick(force: true));
           }
         },
         onError: (Object e) {
@@ -330,8 +401,12 @@ class SupervisorTracker with WidgetsBindingObserver {
         distanceFilter: 0,
         intervalDuration: const Duration(seconds: 10),
         foregroundNotificationConfig: ForegroundNotificationConfig(
-          notificationTitle: trNow('ValetFusion - checked in at {property}', {'property': propertyName}),
-          notificationText: trNow('Your visit is being recorded until you check out.'),
+          notificationTitle: propertyName.isEmpty
+              ? trNow('ValetFusion - shift in progress')
+              : trNow('ValetFusion - checked in at {property}', {'property': propertyName}),
+          notificationText: propertyName.isEmpty
+              ? trNow('Your shift is being recorded until you end it.')
+              : trNow('Your visit is being recorded until you check out.'),
           notificationChannelName: trNow('Supervisor visit'),
           enableWakeLock: true,
           setOngoing: true,
@@ -576,14 +651,19 @@ class SupervisorTracker with WidgetsBindingObserver {
   // -------------------------------------------------------------------------------------------
   // Pings
 
-  Future<void> _tick() async {
+  Future<void> _tick({bool force = false}) async {
     final api = this.api;
-    if (_ticking || api == null || !onDuty) return;
+    if (_ticking || api == null || !recording) return;
     final fix = position.value;
     if (fix == null || !isFresh(fix)) return; // no GPS - the server shows the gap
+    final now = DateTime.now();
+    // Battery: a phone that sits still is heard from once per 3 intervals, not every interval.
+    if (!force && !_gate.shouldSend(lat: fix.latitude, lng: fix.longitude, now: now, intervalSec: _intervalSec)) return;
     _ticking = true;
     try {
-      final point = PingPoint(lat: fix.latitude, lng: fix.longitude, accuracyM: fix.accuracy, at: DateTime.now().toUtc());
+      _gate.sent(lat: fix.latitude, lng: fix.longitude, at: now);
+      final point = PingPoint(lat: fix.latitude, lng: fix.longitude, accuracyM: fix.accuracy, at: now.toUtc(), gpsOn: true, shift: onShift);
+      unawaited(_saveLocal());
       if (queue.pending.value > 0 || checkins.pending.value != null) {
         // Keep the order: this point goes behind the ones already waiting (and behind a check-in
         // that is still waiting to be sent).
@@ -596,7 +676,7 @@ class SupervisorTracker with WidgetsBindingObserver {
         lastPingAt.value = DateTime.now();
       } on PingSendException catch (e) {
         if (e.kind == PingSendFailure.rejected) {
-          // e.g. the visit was closed on the portal - reload instead of reporting into nothing.
+          // e.g. the visit / shift was closed on the portal - reload instead of reporting into nothing.
           developer.log('Supervisor ping refused: $e');
           await refresh();
         } else {
@@ -614,6 +694,7 @@ class SupervisorTracker with WidgetsBindingObserver {
   Future<void> flushQueue() async {
     final api = this.api;
     if (api == null) return;
+    await _flushSafety(api);
     if (checkins.pending.value != null) {
       final (result, v) = await checkins.flush(
         (p) => api.checkIn(p.propertyId, lat: p.lat, lng: p.lng, accuracyM: p.accuracyM, selfiePath: p.selfiePath, at: p.at),
@@ -635,4 +716,214 @@ class SupervisorTracker with WidgetsBindingObserver {
     final empty = await queue.flush(api.pings);
     if (empty) lastPingAt.value = DateTime.now();
   }
+
+  // -------------------------------------------------------------------------------------------
+  // Shift
+
+  /// POST /me/shift/start with a fresh fix. Throws on a refusal / no signal (the screen words it).
+  Future<SvShift> startShift(Position fix) async {
+    final api = this.api ?? (await resolver.resolve()).$1;
+    final s = await api.startShift(lat: fix.latitude, lng: fix.longitude, accuracyM: fix.accuracy);
+    _shiftState.started(s);
+    shift.value = s;
+    shiftEndedByServer.value = null;
+    _shiftStartedHere = DateTime.now();
+    _resetShiftLocal();
+    _travel.add(fix.latitude, fix.longitude, fix.accuracy);
+    _updatePlace(fix);
+    _health.reset();
+    lastPingAt.value = DateTime.now();
+    _gate.sent(lat: fix.latitude, lng: fix.longitude, at: DateTime.now());
+    await _saveLocal();
+    _scheduleReminder();
+    await _applyMode();
+    _reportHealth(access.value == LocationAccess.granted);
+    return s;
+  }
+
+  /// POST /me/shift/end. The server also checks out an open visit; a check-in that never left
+  /// the phone is dropped. Needs signal: the offline points go first, then the end.
+  Future<void> endShift(Position? fix) async {
+    final api = this.api ?? (await resolver.resolve()).$1;
+    await flushQueue();
+    await api.endShift(lat: fix?.latitude, lng: fix?.longitude, accuracyM: fix?.accuracy);
+    _shiftState.endedHere();
+    shift.value = null;
+    visit.value = null;
+    if (checkins.pending.value != null) await cancelPendingCheckIn();
+    _resetLeftSite();
+    await _setBreakLocal(null);
+    _onShiftGone();
+    await _applyMode();
+  }
+
+  void _onShiftGone() {
+    _reminderTimer?.cancel();
+    _reminderTimer = null;
+    _resetShiftLocal();
+    _health.reset();
+    SharedPreferences.getInstance().then((p) => p.remove(_shiftLocalKey)).catchError((Object _) => false);
+  }
+
+  void _resetShiftLocal() {
+    _place.reset();
+    _travel.reset();
+    _gate.reset();
+    placeId.value = null;
+    travelledM.value = 0;
+  }
+
+  /// Takes the shift from /me. A shift that was on and is gone was ended elsewhere (portal / auto).
+  Future<void> _syncShift(SvMe m) async {
+    var open = m.openShift;
+    final local = shift.value;
+    final justStarted = _shiftStartedHere != null && DateTime.now().difference(_shiftStartedHere!) < const Duration(seconds: 30);
+    // A /me asked just before Start shift answered must not undo it.
+    if (open == null && local != null && justStarted) open = local;
+    final change = _shiftState.fromServer(open);
+    shift.value = open;
+    if (change.endedBy == ShiftEnd.server) {
+      shiftEndedByServer.value = DateTime.now();
+      _onShiftGone();
+    } else if (open != null) {
+      if (change.started) await _restoreLocal(open.id);
+      if (_reminderTimer == null) _scheduleReminder();
+    }
+  }
+
+  void _updatePlace(Position p) {
+    final props = me.value?.properties ?? const <SvProperty>[];
+    placeId.value = _place.update(props, lat: p.latitude, lng: p.longitude, accuracyM: p.accuracy);
+    _travel.add(p.latitude, p.longitude, p.accuracy);
+    travelledM.value = _travel.totalM;
+  }
+
+  /// Distance travelled survives the app being closed during the shift.
+  Future<void> _saveLocal() async {
+    final s = shift.value;
+    if (s == null) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_shiftLocalKey, jsonEncode({'id': s.id, 'travelledM': _travel.totalM}));
+    } catch (_) {}
+  }
+
+  Future<void> _restoreLocal(int shiftId) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_shiftLocalKey);
+      if (raw == null) return;
+      final j = jsonDecode(raw) as Map<String, dynamic>;
+      if (j['id'] == shiftId) {
+        _travel.totalM = (j['travelledM'] as num?)?.toDouble() ?? 0;
+        travelledM.value = _travel.totalM;
+      }
+    } catch (_) {}
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // Shift reminder (Android, local, at 80% of the maximum shift length)
+
+  void _scheduleReminder() {
+    _reminderTimer?.cancel();
+    _reminderTimer = null;
+    final s = shift.value;
+    if (s == null || !Platform.isAndroid) return;
+    final delay = reminderDelay(s.startedAt, me.value?.settings.maxShiftHours ?? 12, DateTime.now());
+    _reminderTimer = Timer(delay, () => unawaited(_fireReminder(s)));
+  }
+
+  Future<void> _fireReminder(SvShift s) async {
+    if (shift.value?.id != s.id) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (prefs.getInt(_remindedKey) == s.id) return; // once per shift
+      await prefs.setInt(_remindedKey, s.id);
+    } catch (_) {}
+    await NotificationService.instance.show(AppAlert(
+      type: 'SUPERVISION_SHIFT_REMINDER',
+      title: trNow('Shift reminder'),
+      body: trNow('Your shift has been on for {h} hours - end it if you are done.', {'h': reminderHours(s.startedAt, DateTime.now())}),
+    ));
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // Location switched off / on
+
+  /// Re-reads the permission / location switch (also on a timer: Android gives no event for a
+  /// permission revoked in Settings), restarts the GPS when it changed and reports it.
+  Future<void> _healthCheck() async {
+    if (!_running) return;
+    final a = await SupervisionLocation.check();
+    if (a != access.value) {
+      access.value = a;
+      await _applyMode();
+    }
+    _reportHealth(a == LocationAccess.granted);
+  }
+
+  void _reportHealth(bool on) {
+    if (!recording) {
+      _health.reset();
+      return;
+    }
+    final changed = _health.update(on);
+    if (changed == null) return;
+    final reason = changed
+        ? 'LOCATION_BACK_ON'
+        : (access.value == LocationAccess.serviceOff ? 'LOCATION_SERVICE_OFF' : 'LOCATION_PERMISSION_OFF');
+    unawaited(healthQueue.add(HealthReport(gpsOn: changed, reason: reason, at: DateTime.now().toUtc())).then((_) => flushQueue()));
+  }
+
+  Future<void> _flushSafety(SupervisionApi api) async {
+    if (healthQueue.pending.value > 0 && !api.isLegacy) {
+      await healthQueue.flush((r) async {
+        try {
+          await api.health(gpsOn: r.gpsOn, reason: r.reason);
+          return SendVerdict.delivered;
+        } catch (e) {
+          return isSupervisionRetryable(e) ? SendVerdict.keep : SendVerdict.drop;
+        }
+      });
+    }
+    if (sosStore.pending.value != null) {
+      await sosStore.flush((p) async {
+        try {
+          await api.sos(lat: p.lat, lng: p.lng, accuracyM: p.accuracyM, note: p.note);
+          sosSentAt.value = DateTime.now();
+          return SendVerdict.delivered;
+        } catch (e) {
+          if (isSupervisionRetryable(e)) return SendVerdict.keep;
+          rethrow;
+        }
+      });
+    }
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // SOS
+
+  /// Sends an SOS with the best position known (a reading under 2 minutes old, else a fresh one).
+  /// Without signal it is kept on the phone and retried ([SosOutcome.queued]).
+  Future<SosOutcome> sendSos({String? note}) async {
+    final api = this.api ?? (await resolver.resolve()).$1;
+    var fix = position.value;
+    if (fix == null || DateTime.now().difference(fix.timestamp) > const Duration(minutes: 2)) {
+      fix = await freshFix() ?? fix;
+    }
+    if (fix == null) {
+      throw ValetApiException(trNow('Your position is not known yet. Move outside or near a window and try again - or call your manager.'));
+    }
+    final sos = PendingSos(lat: fix.latitude, lng: fix.longitude, accuracyM: fix.accuracy, note: note, at: DateTime.now().toUtc());
+    try {
+      await api.sos(lat: sos.lat, lng: sos.lng, accuracyM: sos.accuracyM, note: sos.note);
+      sosSentAt.value = DateTime.now();
+      return SosOutcome.sent;
+    } catch (e) {
+      if (!isSupervisionRetryable(e)) rethrow;
+      await sosStore.save(sos);
+      return SosOutcome.queued;
+    }
+  }
+
 }

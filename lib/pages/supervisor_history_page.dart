@@ -7,10 +7,12 @@
 // visit opens its details.
 import 'package:material_ui/material_ui.dart';
 import '../components/supervisor/sv_break_notes.dart' show SvNotesList;
+import '../components/supervisor/sv_shift.dart';
 import '../components/supervisor/sv_ui.dart';
 import '../l10n/app_strings.dart';
 import '../services/supervision_logic.dart';
 import '../services/supervision_models.dart';
+import '../services/supervision_shift.dart';
 import '../services/supervisor_tracker.dart';
 import '../theme/app_theme.dart';
 
@@ -38,6 +40,7 @@ class SupervisorHistoryView extends StatefulWidget {
 class SupervisorHistoryViewState extends State<SupervisorHistoryView> {
   DateTime _month = DateTime(DateTime.now().year, DateTime.now().month);
   final Map<DateTime, List<SvVisit>> _cache = {};
+  final Map<DateTime, List<SvShift>> _shiftCache = {};
   String? _error;
   bool _loading = false;
 
@@ -63,7 +66,13 @@ class SupervisorHistoryViewState extends State<SupervisorHistoryView> {
     try {
       final (from, to) = monthRange(month, DateTime.now());
       final list = await api.visits(from, to);
-      if (mounted) setState(() => _cache[month] = list);
+      final shifts = api.lastShifts; // same response as the visits; empty when the server sends none
+      if (mounted) {
+        setState(() {
+          _cache[month] = list;
+          _shiftCache[month] = shifts;
+        });
+      }
     } catch (e) {
       if (mounted) setState(() => _error = e.toString().replaceAll('Exception: ', ''));
     } finally {
@@ -85,6 +94,10 @@ class SupervisorHistoryViewState extends State<SupervisorHistoryView> {
     final vf = context.vf;
     final visits = _cache[_month];
     final groups = groupVisitsByDay(visits ?? const []);
+    final shiftDays = shiftsByDay(_shiftCache[_month] ?? const []);
+    final visitsByDay = {for (final g in groups) g.key: g.value};
+    // Days with visits and/or a shift, newest first.
+    final days = {...visitsByDay.keys, ...shiftDays.keys}.toList()..sort((a, b) => b.compareTo(a));
     final summary = summarizeMonth(visits ?? const [], _month);
     return RefreshIndicator(
       onRefresh: reload,
@@ -144,7 +157,7 @@ class SupervisorHistoryViewState extends State<SupervisorHistoryView> {
                 TextButton(onPressed: reload, child: Text(tr(context, 'Try again'))),
               ]),
             ),
-          if (visits != null && visits.isEmpty)
+          if (visits != null && visits.isEmpty && shiftDays.isEmpty)
             Padding(
               padding: const EdgeInsets.all(32),
               child: Column(children: [
@@ -153,18 +166,20 @@ class SupervisorHistoryViewState extends State<SupervisorHistoryView> {
                 Text(tr(context, 'No visits this month.'), textAlign: TextAlign.center, style: TextStyle(color: vf.textSecondary)),
               ]),
             ),
-          for (final g in groups) ...[
+          for (final day in days) ...[
             Padding(
               padding: const EdgeInsets.only(top: 14, bottom: 6),
               child: Row(children: [
                 Expanded(
-                  child: Text(MaterialLocalizations.of(context).formatFullDate(g.key), style: TextStyle(fontWeight: FontWeight.w700, color: vf.textPrimary)),
+                  child: Text(MaterialLocalizations.of(context).formatFullDate(day), style: TextStyle(fontWeight: FontWeight.w700, color: vf.textPrimary)),
                 ),
-                Text(tr(context, 'Total {d}', {'d': svDuration(context, g.value.fold<int>(0, (s, v) => s + v.durationMinutes()))}),
-                    style: TextStyle(color: vf.textSecondary)),
+                if (visitsByDay[day] != null)
+                  Text(tr(context, 'Total {d}', {'d': svDuration(context, visitsByDay[day]!.fold<int>(0, (s, v) => s + v.durationMinutes()))}),
+                      style: TextStyle(color: vf.textSecondary)),
               ]),
             ),
-            ...g.value.map((v) => SupervisorVisitTile(visit: v)),
+            if (shiftDays[day] != null) ShiftDayLine(day: shiftDays[day]!),
+            ...?visitsByDay[day]?.map((v) => SupervisorVisitTile(visit: v)),
           ],
         ],
       ),

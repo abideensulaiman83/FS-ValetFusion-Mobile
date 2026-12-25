@@ -273,6 +273,49 @@ class SvVisit {
       );
 }
 
+/// A shift: from "Start shift" to "End shift", with visits to properties inside it.
+class SvShift {
+  final int id;
+  final DateTime startedAt;
+  final DateTime? endedAt;
+  /// Server's own count (GET /me); the clock on screen uses [startedAt].
+  final int? minutesOnDuty;
+  /// Places visited, in order (history only; empty when the server sends none).
+  final List<SvShiftPlace> places;
+  const SvShift({required this.id, required this.startedAt, this.endedAt, this.minutesOnDuty, this.places = const []});
+
+  bool get isOpen => endedAt == null;
+
+  int durationMinutes([DateTime? now]) {
+    final end = endedAt ?? now ?? DateTime.now();
+    final m = end.difference(startedAt).inMinutes;
+    if (m < 0) return 0;
+    return endedAt == null ? m : (minutesOnDuty ?? m);
+  }
+
+  factory SvShift.fromJson(Map<String, dynamic> j) => SvShift(
+        id: _i(j['id']) ?? 0,
+        startedAt: parseServerTime(j['startedAt']) ?? DateTime.now(),
+        endedAt: parseServerTime(j['endedAt']),
+        minutesOnDuty: _i(j['minutesOnDuty'] ?? j['durationMinutes']),
+        places: _maps(j['places'] ?? j['timeline']).map(SvShiftPlace.fromJson).toList(),
+      );
+}
+
+/// One stop on a shift's timeline; [name] null = "Unknown location".
+class SvShiftPlace {
+  final String? name;
+  final DateTime from;
+  final DateTime? to;
+  const SvShiftPlace({this.name, required this.from, this.to});
+
+  factory SvShiftPlace.fromJson(Map<String, dynamic> j) => SvShiftPlace(
+        name: _sn(j['propertyName'] ?? j['name']),
+        from: parseServerTime(j['from'] ?? j['startedAt'] ?? j['checkInAt']) ?? DateTime.now(),
+        to: parseServerTime(j['to'] ?? j['endedAt'] ?? j['checkOutAt']),
+      );
+}
+
 class SvSettings {
   final int pingIntervalSec;
   final bool requireOnSiteCheckIn;
@@ -281,6 +324,10 @@ class SvSettings {
   final int maxBreakMin;
   final int leftSiteGraceMin;
   final int noSignalAfterMin;
+  /// A shift is reminded at 80% of this many hours.
+  final int maxShiftHours;
+  /// The SOS button is shown unless the server says false (older servers do not send it).
+  final bool sosEnabled;
   /// Manager phone kept in the settings - used when /me has no contact of its own.
   final SvContact? managerContact;
   const SvSettings({
@@ -291,6 +338,8 @@ class SvSettings {
     this.maxBreakMin = 30,
     this.leftSiteGraceMin = 5,
     this.noSignalAfterMin = 10,
+    this.maxShiftHours = 12,
+    this.sosEnabled = true,
     this.managerContact,
   });
 
@@ -302,6 +351,8 @@ class SvSettings {
         maxBreakMin: _i(j?['maxBreakMin']) ?? 30,
         leftSiteGraceMin: _i(j?['leftSiteGraceMin']) ?? 5,
         noSignalAfterMin: _i(j?['noSignalAfterMin']) ?? 10,
+        maxShiftHours: ((_i(j?['maxShiftHours']) ?? 12) <= 0) ? 12 : (_i(j?['maxShiftHours']) ?? 12),
+        sosEnabled: _b(j?['sosEnabled']) ?? true,
         managerContact: SvContact.fromJson(j?['managerContact']) ??
             SvContact.fromFlat(j, 'manager') ??
             SvContact.fromFlat(j, 'divisionHead') ??
@@ -320,10 +371,17 @@ class SvMe {
   final List<SvPlanItem> todayPlan;
   /// manager / divisionHead / contact from /me; null when the server sends none.
   final SvContact? contact;
+  /// The shift in progress (null = none).
+  final SvShift? openShift;
+  /// The server knows shifts (GET /me has an "openShift" field, null or not). False on a server
+  /// that is not upgraded yet: the Start shift card stays hidden there.
+  final bool shiftSupported;
   const SvMe({
     required this.person,
     required this.properties,
     this.openVisit,
+    this.openShift,
+    this.shiftSupported = false,
     required this.settings,
     this.onBreak = false,
     this.breakStartedAt,
@@ -339,6 +397,8 @@ class SvMe {
         person: person ?? this.person,
         properties: properties,
         openVisit: openVisit,
+        openShift: openShift,
+        shiftSupported: shiftSupported,
         settings: settings,
         onBreak: onBreak ?? this.onBreak,
         breakStartedAt: clearBreak ? null : (breakStartedAt ?? this.breakStartedAt),
@@ -363,6 +423,8 @@ class SvMe {
           .map((e) => SvProperty.fromJson(e.cast<String, dynamic>()))
           .toList(),
       openVisit: ov is Map ? SvVisit.fromJson(ov.cast<String, dynamic>()) : null,
+      openShift: j['openShift'] is Map ? SvShift.fromJson((j['openShift'] as Map).cast<String, dynamic>()) : null,
+      shiftSupported: j.containsKey('openShift') || ((j['settings'] as Map?)?.containsKey('maxShiftHours') ?? false),
       settings: SvSettings.fromJson((j['settings'] as Map?)?.cast<String, dynamic>()),
       onBreak: _b(j['onBreak']) ?? false,
       breakStartedAt: parseServerTime(j['breakStartedAt']),

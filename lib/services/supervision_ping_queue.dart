@@ -20,15 +20,25 @@ class PingPoint {
   final double? accuracyM;
   final DateTime at; // UTC
   final int? batteryPct;
-  const PingPoint({required this.lat, required this.lng, this.accuracyM, required this.at, this.batteryPct});
+  /// Location services were on when the point was taken; null = not sent (older behaviour). The
+  /// server also learns about switch-offs through POST /me/health.
+  final bool? gpsOn;
+  /// Taken during a shift (kept on the phone only: the server links points to the shift itself).
+  final bool shift;
+  const PingPoint({required this.lat, required this.lng, this.accuracyM, required this.at, this.batteryPct, this.gpsOn, this.shift = false});
 
+  /// What goes to the server.
   Map<String, dynamic> toJson() => {
         'lat': lat,
         'lng': lng,
         'accuracyM': ?accuracyM,
         'at': at.toUtc().toIso8601String(),
+        'gpsOn': ?gpsOn,
         'batteryPct': ?batteryPct,
       };
+
+  /// What is kept on the phone while the point waits.
+  Map<String, dynamic> toStored() => {...toJson(), 'shift': shift};
 
   factory PingPoint.fromJson(Map<String, dynamic> j) => PingPoint(
         lat: (j['lat'] as num).toDouble(),
@@ -36,6 +46,8 @@ class PingPoint {
         accuracyM: (j['accuracyM'] as num?)?.toDouble(),
         at: DateTime.parse(j['at'] as String).toUtc(),
         batteryPct: (j['batteryPct'] as num?)?.toInt(),
+        gpsOn: j['gpsOn'] is bool ? j['gpsOn'] as bool : null,
+        shift: j['shift'] == true,
       );
 }
 
@@ -96,7 +108,7 @@ class PingQueue {
     if (_points.isEmpty) {
       await prefs.remove(storageKey);
     } else {
-      await prefs.setString(storageKey, jsonEncode(_points.map((p) => p.toJson()).toList()));
+      await prefs.setString(storageKey, jsonEncode(_points.map((p) => p.toStored()).toList()));
     }
     pending.value = _points.length;
   }

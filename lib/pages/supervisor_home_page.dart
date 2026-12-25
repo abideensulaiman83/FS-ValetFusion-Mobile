@@ -12,6 +12,10 @@
 //    push arrives;
 //  * "You're at Test Mall - check in?" when the phone is inside a property radius and the
 //    supervisor is off duty (foreground only - no background geofencing);
+//  * shift (1.3.22): "Start shift" (big) when no shift; during one a running clock, "At <property>"
+//    / "Unknown location", distance travelled, last report and "End shift" (which also checks out
+//    an open visit); the SOS press-and-hold button on a shift or a visit; the red "Location is off"
+//    banner when the phone's location switches off while recording;
 //  * status card - Off duty / On site / Outside the radius / On a break / No GPS / Waiting to send;
 //  * checked in: live timer, distance, the check-in photo, Break / Note / Incident, Check out;
 //    on a break: the break clock (amber near maxBreakMin, red when over) and End break;
@@ -33,15 +37,18 @@ import '../components/notification_bell.dart';
 import '../components/supervisor/sv_break_notes.dart';
 import '../components/supervisor/sv_photo_capture.dart';
 import '../components/supervisor/sv_property_sheet.dart';
+import '../components/supervisor/sv_shift.dart';
 import '../components/supervisor/sv_ui.dart';
 import '../config/ios_background_location.dart';
 import '../l10n/app_strings.dart';
 import '../services/authentication_service.dart';
 import '../services/notification_service.dart';
+import '../services/supervision_api.dart' show isSupervisionNetworkError;
 import '../services/supervision_checkin_queue.dart';
 import '../services/supervision_location.dart';
 import '../services/supervision_logic.dart';
 import '../services/supervision_models.dart';
+import '../services/supervision_shift.dart';
 import '../services/supervisor_tracker.dart';
 import '../services/valet_service.dart' show ValetApiException;
 import '../theme/app_theme.dart';
@@ -97,6 +104,7 @@ class _SupervisorHomePageState extends State<SupervisorHomePage> {
   bool _loading = true;
   bool _busy = false;
   bool _breakBusy = false;
+  bool _shiftBusy = false;
   String? _error;
   int? _selectedId;
   bool _askedOnce = false;
@@ -112,6 +120,8 @@ class _SupervisorHomePageState extends State<SupervisorHomePage> {
     super.initState();
     NotificationService.supervisorScreenActive = true;
     _tracker.checkins.lastRejection.addListener(_onRejected);
+    _tracker.shiftEndedByServer.addListener(_onShiftEndedByServer);
+    _tracker.sosStore.lastRejection.addListener(_onSosRejected);
     _search.addListener(() => setState(() => _shown = kPropertyPageSize));
     _load(first: true);
   }
@@ -120,6 +130,8 @@ class _SupervisorHomePageState extends State<SupervisorHomePage> {
   void dispose() {
     NotificationService.supervisorScreenActive = false;
     _tracker.checkins.lastRejection.removeListener(_onRejected);
+    _tracker.shiftEndedByServer.removeListener(_onShiftEndedByServer);
+    _tracker.sosStore.lastRejection.removeListener(_onSosRejected);
     _search.dispose();
     _photoBusy.dispose();
     super.dispose();
@@ -178,6 +190,28 @@ class _SupervisorHomePageState extends State<SupervisorHomePage> {
     HapticFeedback.heavyImpact();
     _info(tr(context, 'Your check-in could not be sent'), tr(context, 'The server refused the saved check-in: {reason}. Check in again.', {'reason': msg}));
   }
+
+  /// Head office (or the maximum shift length) ended the shift while this phone was running it.
+  void _onShiftEndedByServer() {
+    if (_tracker.shiftEndedByServer.value == null || !mounted) return;
+    _tracker.shiftEndedByServer.value = null;
+    HapticFeedback.heavyImpact();
+    _info(tr(context, 'Your shift has ended'),
+        tr(context, 'Head office, or the system at the end of the maximum shift length, ended your shift. Start a new shift if you are still working.'));
+    _loadToday();
+  }
+
+  void _onSosRejected() {
+    final msg = _tracker.sosStore.lastRejection.value;
+    if (msg == null || !mounted) return;
+    _tracker.sosStore.lastRejection.value = null;
+    HapticFeedback.heavyImpact();
+    _info(tr(context, 'SOS not sent'), tr(context, 'The server refused the SOS: {reason}. Call your manager.', {'reason': msg}));
+  }
+
+  /// Network errors in plain words; anything else as the server said it.
+  String _friendly(Object e) =>
+      isSupervisionNetworkError(e) ? tr(context, 'No signal. Connect to the internet and try again.') : _msg(e);
 
   // -------------------------------------------------------------------------------------------
   // Location permission: explain first, then the system prompt; settings once refused for good.
@@ -347,7 +381,9 @@ class _SupervisorHomePageState extends State<SupervisorHomePage> {
     } else {
       final go = await _confirm(
         tr(context, 'Check out of {property}?', {'property': visit.propertyName}),
-        tr(context, 'Your visit ends now and your location stops being recorded.'),
+        _tracker.onShift
+            ? tr(context, 'Your visit ends now. Your shift keeps being recorded.')
+            : tr(context, 'Your visit ends now and your location stops being recorded.'),
         tr(context, 'Check out'),
       );
       if (go != true) return;
@@ -395,6 +431,97 @@ class _SupervisorHomePageState extends State<SupervisorHomePage> {
     final path = await captureCheckInPhoto(context, propertyName: p.name, required: false);
     if (path != null && mounted) setState(() => _optionalPhoto = path);
   }
+
+  // -------------------------------------------------------------------------------------------
+  // Shift / SOS
+
+  Future<void> _startShift() async {
+    if (_shiftBusy || _busy) return;
+    if (!await _askLocation()) {
+      if (mounted) _snack(tr(context, 'Allow location for ValetFusion to start your shift.'), error: true);
+      return;
+    }
+    setState(() => _shiftBusy = true);
+    try {
+      final fix = await _takeFix();
+      if (!mounted) return;
+      if (fix == null) {
+        _snack(tr(context, 'No GPS fix. Move outside or near a window and try again.'), error: true);
+        return;
+      }
+      await _tracker.startShift(fix);
+      if (!mounted) return;
+      HapticFeedback.mediumImpact();
+      _snack(tr(context, 'Shift started. Your location is recorded until you end it.'));
+      await _loadToday();
+    } catch (e) {
+      if (!mounted) return;
+      _snack(_friendly(e), error: true);
+      // "Already on shift" etc.: pick up the server's truth.
+      if (!isSupervisionNetworkError(e)) _tracker.refresh().catchError((Object _) {});
+    } finally {
+      if (mounted) setState(() => _shiftBusy = false);
+    }
+  }
+
+  Future<void> _endShift() async {
+    if (_shiftBusy || _busy) return;
+    final shift = _tracker.shift.value;
+    if (shift == null) return;
+    final alsoOut = visitEndedByShiftEnd(openVisit: _tracker.visit.value, waitingPropertyName: _tracker.pendingCheckIn.value?.propertyName);
+    final go = await _confirm(
+      tr(context, 'End your shift?'),
+      alsoOut == null
+          ? tr(context, 'Your location stops being recorded.')
+          : tr(context, 'This will also check you out of {property}. Your location stops being recorded.', {'property': alsoOut}),
+      tr(context, 'End shift'),
+    );
+    if (go != true || !mounted) return;
+    setState(() => _shiftBusy = true);
+    try {
+      Position? fix;
+      if (_tracker.access.value == LocationAccess.granted) fix = await _takeFix();
+      fix ??= _tracker.position.value;
+      if (!mounted) return;
+      await _tracker.endShift(fix);
+      if (!mounted) return;
+      HapticFeedback.mediumImpact();
+      _snack(tr(context, 'Shift ended - {d} on duty.', {'d': svDuration(context, DateTime.now().difference(shift.startedAt).inMinutes)}));
+      await _loadToday();
+    } catch (e) {
+      if (mounted) _snack(_friendly(e), error: true);
+    } finally {
+      if (mounted) setState(() => _shiftBusy = false);
+    }
+  }
+
+  /// After the 2-second hold: note, confirm, send.
+  Future<void> _sos() async {
+    final note = await showSosConfirm(context);
+    if (note == null || !mounted) return;
+    try {
+      final r = await _tracker.sendSos(note: note);
+      if (!mounted) return;
+      HapticFeedback.heavyImpact();
+      if (r == SosOutcome.sent) {
+        _snack(tr(context, 'SOS sent at {time}.', {'time': svTime(context, DateTime.now())}));
+      } else {
+        _snack(tr(context, 'No signal - your SOS is saved and is sent as soon as you are online.'), warning: true);
+      }
+    } catch (e) {
+      if (mounted) _info(tr(context, 'SOS not sent'), '${_friendly(e)}\n\n${tr(context, 'Call your manager now.')}');
+    }
+  }
+
+  Future<void> _sosFromMenu() async {
+    if (await showSosHoldDialog(context) && mounted) await _sos();
+  }
+
+  bool _sosAvailable(SvMe? me) => sosAvailable(
+      onShift: _tracker.onShift,
+      onVisit: _tracker.onDuty,
+      sosEnabled: me?.settings.sosEnabled ?? true,
+      legacy: _tracker.api?.isLegacy ?? true);
 
   // -------------------------------------------------------------------------------------------
   // Break / notes
@@ -465,7 +592,14 @@ class _SupervisorHomePageState extends State<SupervisorHomePage> {
 
   Future<void> _logout() async {
     final visit = _tracker.visit.value;
-    if (visit != null) {
+    if (_tracker.onShift) {
+      final go = await _confirm(
+        tr(context, 'Your shift is still on'),
+        tr(context, 'Logging out stops recording your shift. End your shift first if you are done.'),
+        tr(context, 'Log out'),
+      );
+      if (go != true) return;
+    } else if (visit != null) {
       final go = await _confirm(
         tr(context, 'You are still checked in'),
         tr(context, 'Logging out stops recording your visit at {property}. Check out first if you are leaving.', {'property': visit.propertyName}),
@@ -494,6 +628,7 @@ class _SupervisorHomePageState extends State<SupervisorHomePage> {
   @override
   Widget build(BuildContext context) {
     final contact = _tracker.me.value?.quickContact;
+    final showSos = _sosAvailable(_tracker.me.value);
     return Scaffold(
       appBar: AppBar(
         title: Text(tr(context, 'Supervisor')),
@@ -503,9 +638,12 @@ class _SupervisorHomePageState extends State<SupervisorHomePage> {
             onSelected: (v) {
               if (v == 'lang') LocaleController.set(isArabic(context) ? 'en' : 'ar');
               if (v == 'call' && contact != null) _callContact(contact);
+              if (v == 'sos') _sosFromMenu();
               if (v == 'logout') _logout();
             },
             itemBuilder: (ctx) => [
+              if (showSos)
+                PopupMenuItem(value: 'sos', child: Row(children: [Icon(Icons.sos, color: ctx.vf.danger), const SizedBox(width: 10), Text(tr(ctx, 'SOS'))])),
               if (contact != null) PopupMenuItem(value: 'call', child: Text(tr(ctx, 'Call my manager'))),
               PopupMenuItem(value: 'lang', child: Text(isArabic(ctx) ? 'English' : 'العربية')),
               PopupMenuItem(value: 'logout', child: Text(tr(ctx, 'Log out'))),
@@ -571,6 +709,11 @@ class _SupervisorHomePageState extends State<SupervisorHomePage> {
         _tracker.leftSite,
         _tracker.breakOverAlert,
         _tracker.todayNotes,
+        _tracker.shift,
+        _tracker.placeId,
+        _tracker.travelledM,
+        _tracker.sosSentAt,
+        _tracker.pendingSos,
       ]),
       builder: (context, _) {
         final me = _tracker.me.value;
@@ -603,9 +746,14 @@ class _SupervisorHomePageState extends State<SupervisorHomePage> {
           const SizedBox(height: 14),
           ..._banners(visit, pending),
           if (visit != null && visitProperty != null) ..._leftSiteBanner(visit, visitProperty),
+          ..._shiftSection(me, gpsOk && pos != null),
           if (arrival != null && !_busy) _arrivalCard(arrival, lat!, lng!),
-          _statusCard(visit, visitProperty, lat, lng, gpsOk, pending, brk),
-          const SizedBox(height: 14),
+          if (_tracker.onShift && visit == null && pending == null)
+            const SizedBox.shrink()
+          else ...[
+            _statusCard(visit, visitProperty, lat, lng, gpsOk, pending, brk),
+            const SizedBox(height: 14),
+          ],
           if (pending != null)
             _pendingCard(pending)
           else if (visit != null) ...[
@@ -704,11 +852,76 @@ class _SupervisorHomePageState extends State<SupervisorHomePage> {
     ]);
   }
 
+  /// Shift card (Start / running) and the SOS button. Hidden on an old server.
+  List<Widget> _shiftSection(SvMe? me, bool hasFix) {
+    if (me == null || (_tracker.api?.isLegacy ?? true)) return const [];
+    final vf = context.vf;
+    final shift = _tracker.shift.value;
+    final out = <Widget>[];
+    if (me.shiftSupported || shift != null) {
+      if (shift == null) {
+        out.add(ShiftStartCard(busy: _shiftBusy, onStart: _busy ? null : _startShift));
+      } else {
+        final id = _tracker.placeId.value;
+        final name = id == null ? null : me.property(id)?.name;
+        out.add(ShiftActiveCard(
+          shift: shift,
+          placeLine: shiftPlaceLine(context, hasFix: hasFix, propertyName: name),
+          atProperty: hasFix && name != null,
+          travelledM: _tracker.travelledM.value,
+          lastReport: _tracker.lastPingAt.value,
+          busy: _shiftBusy,
+          onEnd: _busy ? null : _endShift,
+        ));
+      }
+      out.add(const SizedBox(height: 14));
+    }
+    if (_sosAvailable(me)) {
+      final waiting = _tracker.pendingSos.value;
+      final sent = _tracker.sosSentAt.value;
+      out.add(SosHoldButton(onHeld: _sos));
+      if (waiting != null) {
+        out.add(Padding(
+          padding: const EdgeInsets.only(top: 6),
+          child: Text(tr(context, 'SOS waiting to send - saved at {time}', {'time': svTime(context, waiting.at.toLocal())}),
+              key: const ValueKey('sos-waiting'), style: TextStyle(color: vf.warning, fontWeight: FontWeight.w600)),
+        ));
+      } else if (sent != null) {
+        out.add(Padding(
+          padding: const EdgeInsets.only(top: 6),
+          child: Text(tr(context, 'SOS sent at {time}', {'time': svTime(context, sent)}),
+              key: const ValueKey('sos-sent'), style: TextStyle(color: vf.success, fontWeight: FontWeight.w600)),
+        ));
+      }
+      out.add(const SizedBox(height: 14));
+    }
+    return out;
+  }
+
   List<Widget> _banners(SvVisit? visit, PendingCheckIn? pending) {
     final vf = context.vf;
     final out = <Widget>[];
     final access = _tracker.access.value;
-    if (access != LocationAccess.granted) {
+    if (access != LocationAccess.granted && _tracker.recording) {
+      // Shift / visit running with the location off: nothing is being recorded - say it loudly.
+      out.add(SvBanner(
+        icon: Icons.location_off,
+        color: vf.danger,
+        background: vf.dangerSoft,
+        title: tr(context, 'Location is off'),
+        text: _tracker.onShift
+            ? tr(context, 'Location is off - your shift is not being recorded. Turn it on.')
+            : tr(context, 'Location is off - your visit is not being recorded. Turn it on.'),
+        actions: [
+          FilledButton.icon(
+            style: FilledButton.styleFrom(backgroundColor: vf.danger, foregroundColor: Colors.white, minimumSize: const Size(0, 44)),
+            onPressed: _askLocation,
+            icon: const Icon(Icons.settings, size: 18),
+            label: Text(tr(context, 'Open settings')),
+          ),
+        ],
+      ));
+    } else if (access != LocationAccess.granted) {
       final String text;
       final String button;
       switch (access) {
@@ -748,9 +961,14 @@ class _SupervisorHomePageState extends State<SupervisorHomePage> {
         ],
       ));
     }
-    if ((visit != null || pending != null) && Platform.isIOS && !kIosBackgroundLocation) {
+    if ((visit != null || pending != null || _tracker.onShift) && Platform.isIOS && !kIosBackgroundLocation) {
       out.add(SvBanner(
-          icon: Icons.phone_iphone, color: vf.live, background: vf.infoSoft, text: tr(context, 'Keep the app open on iPhone so your visit is recorded.')));
+          icon: Icons.phone_iphone,
+          color: vf.live,
+          background: vf.infoSoft,
+          text: _tracker.onShift
+              ? tr(context, 'Keep the app open on iPhone so your shift is recorded.')
+              : tr(context, 'Keep the app open on iPhone so your visit is recorded.')));
     }
     return out;
   }

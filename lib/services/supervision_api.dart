@@ -14,6 +14,7 @@ import 'dart:io';
 import 'package:http/http.dart' as http;
 import 'package:http_parser/http_parser.dart' show MediaType;
 import 'authentication_service.dart';
+import 'device_identity.dart';
 import 'plan_service.dart' show apiErrorFrom;
 import 'secure_store.dart';
 import 'valet_service.dart' show ValetApiException;
@@ -22,6 +23,10 @@ import 'supervision_ping_queue.dart';
 import 'supervisor_service.dart';
 
 typedef TokenProvider = Future<String?> Function();
+typedef DeviceIdProvider = Future<String> Function();
+
+/// Sent on every /api/v1/supervision call so the server can tell which phone this is.
+const String kDeviceIdHeader = 'X-Device-Id';
 
 String _dateParam(DateTime d) =>
     '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
@@ -86,6 +91,24 @@ abstract class SupervisionApi {
   /// POST /me/break {action: START | END, reason?}. Returns /me's break fields when sent back.
   Future<Map<String, dynamic>?> setBreak({required bool start, String? reason}) => throw const SupervisionUnsupported();
 
+  // --- Shift mode, GPS health and SOS (new server only) -----------------------------------------
+
+  /// POST /me/shift/start.
+  Future<SvShift> startShift({required double lat, required double lng, double? accuracyM}) => throw const SupervisionUnsupported();
+
+  /// POST /me/shift/end - also checks out an open visit.
+  Future<SvShift> endShift({double? lat, double? lng, double? accuracyM}) => throw const SupervisionUnsupported();
+
+  /// POST /me/health {gpsOn, reason?} -> 204.
+  Future<void> health({required bool gpsOn, String? reason}) => throw const SupervisionUnsupported();
+
+  /// POST /me/sos -> the alert id (null when the server does not send one).
+  Future<int?> sos({required double lat, required double lng, double? accuracyM, String? note}) => throw const SupervisionUnsupported();
+
+  /// Shifts (with their place timeline, when the server sends it) of the range last asked of
+  /// [visits] - same response, no second request. Empty when the server sends none.
+  List<SvShift> get lastShifts => const [];
+
   /// POST /me/notes (multipart: type NOTE | INCIDENT, text, up to 3 photos).
   Future<SvNote> addNote({required String type, required String text, List<String> photoPaths = const []}) =>
       throw const SupervisionUnsupported();
@@ -93,14 +116,17 @@ abstract class SupervisionApi {
 
 /// New server: /api/v1/supervision.
 class SupervisionV2Api extends SupervisionApi {
-  SupervisionV2Api({http.Client? client, TokenProvider? token, String? baseUrl})
+  SupervisionV2Api({http.Client? client, TokenProvider? token, String? baseUrl, DeviceIdProvider? deviceId})
       : _client = client ?? http.Client(),
         _token = token ?? SecureStore.token,
+        _deviceId = deviceId ?? DeviceIdentity.instance.id,
         _base = baseUrl ?? '${AuthenticationService.apiBaseUrl}/v1/supervision';
 
   final http.Client _client;
   final TokenProvider _token;
+  final DeviceIdProvider _deviceId;
   final String _base;
+  List<SvShift> _shifts = const [];
   static const Duration _timeout = Duration(seconds: 30);
 
   @override
@@ -112,6 +138,7 @@ class SupervisionV2Api extends SupervisionApi {
       'Content-Type': 'application/json',
       'Accept': 'application/json',
       if (t != null) 'Authorization': 'Bearer $t',
+      kDeviceIdHeader: await _deviceId(),
     };
   }
 
@@ -139,6 +166,7 @@ class SupervisionV2Api extends SupervisionApi {
       ..headers['Accept'] = 'application/json'
       ..fields.addAll(fields);
     if (t != null) req.headers['Authorization'] = 'Bearer $t';
+    req.headers[kDeviceIdHeader] = await _deviceId();
     for (final e in files.entries) {
       for (final f in e.value) {
         req.files.add(await http.MultipartFile.fromPath(e.key, f, contentType: MediaType('image', 'jpeg')));
@@ -223,6 +251,35 @@ class SupervisionV2Api extends SupervisionApi {
   }
 
   @override
+  Future<SvShift> startShift({required double lat, required double lng, double? accuracyM}) async =>
+      SvShift.fromJson((await _post('/me/shift/start', {'lat': lat, 'lng': lng, 'accuracyM': ?accuracyM}) as Map).cast<String, dynamic>());
+
+  @override
+  Future<SvShift> endShift({double? lat, double? lng, double? accuracyM}) async {
+    final data = await _post('/me/shift/end', {'lat': ?lat, 'lng': ?lng, 'accuracyM': ?accuracyM});
+    return data is Map ? SvShift.fromJson(data.cast<String, dynamic>()) : SvShift(id: 0, startedAt: DateTime.now(), endedAt: DateTime.now());
+  }
+
+  @override
+  Future<void> health({required bool gpsOn, String? reason}) async {
+    await _post('/me/health', {'gpsOn': gpsOn, if (reason != null && reason.isNotEmpty) 'reason': reason});
+  }
+
+  @override
+  Future<int?> sos({required double lat, required double lng, double? accuracyM, String? note}) async {
+    final data = await _post('/me/sos', {
+      'lat': lat,
+      'lng': lng,
+      'accuracyM': ?accuracyM,
+      if (note != null && note.trim().isNotEmpty) 'note': note.trim(),
+    });
+    return data is Map ? (data['alertId'] as num?)?.toInt() : null;
+  }
+
+  @override
+  List<SvShift> get lastShifts => _shifts;
+
+  @override
   Future<void> ping(PingPoint p) => _send('/me/ping', p.toJson());
 
   @override
@@ -231,6 +288,10 @@ class SupervisionV2Api extends SupervisionApi {
   @override
   Future<List<SvVisit>> visits(DateTime from, DateTime to) async {
     final data = await _get('/me/visits?from=${_dateParam(from)}&to=${_dateParam(to)}');
+    // Shift totals / timeline ride along when the server sends them ({items, shifts}).
+    _shifts = data is Map && data['shifts'] is List
+        ? (data['shifts'] as List).whereType<Map>().map((e) => SvShift.fromJson(e.cast<String, dynamic>())).toList()
+        : const [];
     final list = data is List ? data : (data is Map && data['items'] is List ? data['items'] as List : const []);
     return list.whereType<Map>().map((e) => SvVisit.fromJson(e.cast<String, dynamic>())).toList();
   }
@@ -324,14 +385,16 @@ SupervisionFlavor? flavorForStatus(int statusCode) {
 }
 
 class SupervisionApiResolver {
-  SupervisionApiResolver({http.Client? client, TokenProvider? token, String? apiBase, SupervisionApi Function()? legacyFactory})
+  SupervisionApiResolver({http.Client? client, TokenProvider? token, String? apiBase, SupervisionApi Function()? legacyFactory, DeviceIdProvider? deviceId})
       : _client = client ?? http.Client(),
         _token = token ?? SecureStore.token,
+        _deviceId = deviceId ?? DeviceIdentity.instance.id,
         _apiBase = apiBase ?? AuthenticationService.apiBaseUrl,
         _legacyFactory = legacyFactory ?? (() => LegacySupervisionApi());
 
   final http.Client _client;
   final TokenProvider _token;
+  final DeviceIdProvider _deviceId;
   final String _apiBase;
   final SupervisionApi Function() _legacyFactory;
 
@@ -348,10 +411,11 @@ class SupervisionApiResolver {
     final r = await _client.get(Uri.parse('$_apiBase/v1/supervision/me'), headers: {
       'Accept': 'application/json',
       if (t != null) 'Authorization': 'Bearer $t',
+      kDeviceIdHeader: await _deviceId(),
     }).timeout(const Duration(seconds: 30));
     switch (flavorForStatus(r.statusCode)) {
       case SupervisionFlavor.v2:
-        final api = SupervisionV2Api(client: _client, token: _token, baseUrl: '$_apiBase/v1/supervision');
+        final api = SupervisionV2Api(client: _client, token: _token, baseUrl: '$_apiBase/v1/supervision', deviceId: _deviceId);
         _api = api;
         return (api, SvMe.fromJson((jsonDecode(r.body) as Map).cast<String, dynamic>()));
       case SupervisionFlavor.legacy:
