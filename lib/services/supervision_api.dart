@@ -109,6 +109,10 @@ abstract class SupervisionApi {
   /// [visits] - same response, no second request. Empty when the server sends none.
   List<SvShift> get lastShifts => const [];
 
+  /// GET /me/shifts?from&to (local dates, inclusive, at most 62 days) - shifts with totals and the
+  /// place timeline. Empty on a server without the endpoint (404) and on the old server.
+  Future<List<SvShift>> shifts(DateTime from, DateTime to) async => const [];
+
   /// POST /me/notes (multipart: type NOTE | INCIDENT, text, up to 3 photos).
   Future<SvNote> addNote({required String type, required String text, List<String> photoPaths = const []}) =>
       throw const SupervisionUnsupported();
@@ -294,6 +298,26 @@ class SupervisionV2Api extends SupervisionApi {
         : const [];
     final list = data is List ? data : (data is Map && data['items'] is List ? data['items'] as List : const []);
     return list.whereType<Map>().map((e) => SvVisit.fromJson(e.cast<String, dynamic>())).toList();
+  }
+
+  @override
+  Future<List<SvShift>> shifts(DateTime from, DateTime to) async {
+    final r = await _client
+        .get(Uri.parse('$_base/me/shifts?from=${_dateParam(from)}&to=${_dateParam(to)}'), headers: await _headers())
+        .timeout(_timeout);
+    if (r.statusCode == 404) return const []; // server not upgraded yet
+    if (r.statusCode != 200) throw apiErrorFrom(r);
+    return parseShiftList(r.body.isEmpty ? null : jsonDecode(r.body));
+  }
+
+  /// A plain list, or {items: [...]} / {shifts: [...]}; anything else is no shifts.
+  static List<SvShift> parseShiftList(dynamic data) {
+    final list = data is List
+        ? data
+        : (data is Map && data['items'] is List
+            ? data['items'] as List
+            : (data is Map && data['shifts'] is List ? data['shifts'] as List : const []));
+    return list.whereType<Map>().map((e) => SvShift.fromJson(e.cast<String, dynamic>())).toList();
   }
 }
 

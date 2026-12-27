@@ -364,6 +364,10 @@ class ShiftDayLine extends StatelessWidget {
   Widget build(BuildContext context) {
     final vf = context.vf;
     final places = day.places;
+    final km = day.distanceKm;
+    final noSignal = day.minutesNoSignal();
+    Color segColor(SvShiftPlace p) => p.noSignal ? vf.warning : (p.atProperty ? vf.success : vf.textSecondary);
+    final small = TextStyle(color: vf.textSecondary, fontSize: 13);
     return Padding(
       padding: const EdgeInsets.only(bottom: 6),
       child: SvCard(
@@ -375,15 +379,48 @@ class ShiftDayLine extends StatelessWidget {
             Expanded(child: Text(tr(context, 'Shift hours'), style: TextStyle(fontWeight: FontWeight.w700, color: vf.textPrimary))),
             Text(svDuration(context, day.minutes()), key: const ValueKey('shift-hours'), style: TextStyle(fontWeight: FontWeight.w800, color: vf.textPrimary)),
           ]),
+          if (km != null || day.hasBreakdown)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Wrap(spacing: 12, runSpacing: 2, children: [
+                if (km != null)
+                  Text(tr(context, 'Travelled {d}', {'d': svDistance(context, km * 1000)}), key: const ValueKey('shift-km'), style: small),
+                if (day.hasBreakdown) ...[
+                  Text(tr(context, 'At properties {d}', {'d': svDuration(context, day.minutesAtProperties())}),
+                      key: const ValueKey('shift-at-properties'), style: TextStyle(color: vf.success, fontSize: 13)),
+                  Text(tr(context, 'Unknown location {d}', {'d': svDuration(context, day.minutesUnknown())}),
+                      key: const ValueKey('shift-unknown'), style: small),
+                  if (noSignal > 0)
+                    Text(tr(context, 'No signal {d}', {'d': svDuration(context, noSignal)}), style: TextStyle(color: vf.warning, fontSize: 13)),
+                ],
+              ]),
+            ),
+          // Compact timeline: one bar, each segment as wide as its share of the day (mirrors in Arabic).
+          if (places.any((p) => p.durationMinutes() > 0))
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(4),
+                child: SizedBox(
+                  height: 8,
+                  child: Row(children: [
+                    for (final p in places)
+                      if (p.durationMinutes() > 0) Expanded(flex: p.durationMinutes(), child: Container(color: segColor(p))),
+                  ]),
+                ),
+              ),
+            ),
           for (final p in places)
             Padding(
-              padding: const EdgeInsets.only(top: 6, left: 4),
+              padding: const EdgeInsetsDirectional.only(top: 6, start: 4),
               child: Row(children: [
-                Icon(p.name == null ? Icons.location_searching : Icons.location_on, size: 16, color: p.name == null ? vf.textSecondary : vf.success),
+                Icon(p.noSignal ? Icons.signal_cellular_off : (p.atProperty ? Icons.location_on : Icons.location_searching),
+                    size: 16, color: segColor(p)),
                 const SizedBox(width: 8),
                 Expanded(
-                  child: Text(p.name ?? tr(context, 'Unknown location'),
-                      style: TextStyle(color: p.name == null ? vf.textSecondary : vf.textBody, fontSize: 13.5)),
+                  child: Text(
+                      p.noSignal ? tr(context, 'No signal') : (p.name ?? tr(context, 'Unknown location')),
+                      style: TextStyle(color: p.atProperty ? vf.textBody : vf.textSecondary, fontSize: 13.5)),
                 ),
                 Text(
                   p.to == null ? '${svTime(context, p.from)} -' : '${svTime(context, p.from)} - ${svTime(context, p.to!)}',

@@ -316,6 +316,10 @@ const Map<String, String> arSupervisor = {
 
   // History
   'Shift hours': 'ساعات الوردية',
+  'At properties {d}': 'في المواقع {d}',
+  'Unknown location {d}': 'موقع غير معروف {d}',
+  'No signal {d}': 'بدون إشارة {d}',
+  'No signal': 'بدون إشارة',
 
   // Sign-in refusals
   'This account is linked to another phone': 'هذا الحساب مرتبط بهاتف آخر',

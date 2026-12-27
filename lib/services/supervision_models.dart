@@ -282,7 +282,23 @@ class SvShift {
   final int? minutesOnDuty;
   /// Places visited, in order (history only; empty when the server sends none).
   final List<SvShiftPlace> places;
-  const SvShift({required this.id, required this.startedAt, this.endedAt, this.minutesOnDuty, this.places = const []});
+  /// History (GET /me/shifts): who ended it, distance travelled and the server's split of the
+  /// shift into time at properties / unknown location. null when the server did not send them.
+  final String? endedBy;
+  final double? distanceKm;
+  final int? minutesAtProperties;
+  final int? minutesUnknown;
+  const SvShift({
+    required this.id,
+    required this.startedAt,
+    this.endedAt,
+    this.minutesOnDuty,
+    this.places = const [],
+    this.endedBy,
+    this.distanceKm,
+    this.minutesAtProperties,
+    this.minutesUnknown,
+  });
 
   bool get isOpen => endedAt == null;
 
@@ -299,20 +315,43 @@ class SvShift {
         endedAt: parseServerTime(j['endedAt']),
         minutesOnDuty: _i(j['minutesOnDuty'] ?? j['durationMinutes']),
         places: _maps(j['places'] ?? j['timeline']).map(SvShiftPlace.fromJson).toList(),
+        endedBy: _sn(j['endedBy']),
+        distanceKm: _d(j['distanceKm']),
+        minutesAtProperties: _i(j['minutesAtProperties']),
+        minutesUnknown: _i(j['minutesUnknown']),
       );
 }
 
-/// One stop on a shift's timeline; [name] null = "Unknown location".
+/// One stop on a shift's timeline: a property ([name] set), "Unknown location" ([name] null), or a
+/// stretch with no position reported ([noSignal]).
 class SvShiftPlace {
+  final int? placeId;
   final String? name;
+  /// Server kind: "PLACE" (default) or "NO_SIGNAL".
+  final String kind;
   final DateTime from;
   final DateTime? to;
-  const SvShiftPlace({this.name, required this.from, this.to});
+  /// Server's own length of the segment; [durationMinutes] falls back to [to] - [from].
+  final int? minutes;
+  const SvShiftPlace({this.placeId, this.name, this.kind = 'PLACE', required this.from, this.to, this.minutes});
+
+  bool get noSignal => kind == 'NO_SIGNAL';
+  bool get atProperty => !noSignal && name != null;
+  bool get unknown => !noSignal && name == null;
+
+  int durationMinutes([DateTime? now]) {
+    if (minutes != null) return minutes! < 0 ? 0 : minutes!;
+    final m = (to ?? now ?? DateTime.now()).difference(from).inMinutes;
+    return m < 0 ? 0 : m;
+  }
 
   factory SvShiftPlace.fromJson(Map<String, dynamic> j) => SvShiftPlace(
+        placeId: _i(j['placeId'] ?? j['propertyId']),
         name: _sn(j['propertyName'] ?? j['name']),
+        kind: (_sn(j['kind']) ?? 'PLACE').toUpperCase(),
         from: parseServerTime(j['from'] ?? j['startedAt'] ?? j['checkInAt']) ?? DateTime.now(),
         to: parseServerTime(j['to'] ?? j['endedAt'] ?? j['checkOutAt']),
+        minutes: _i(j['minutes']),
       );
 }
 

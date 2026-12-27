@@ -278,6 +278,28 @@ class ShiftDay {
     final all = shifts.expand((s) => s.places).toList()..sort((a, b) => a.from.compareTo(b.from));
     return all;
   }
+
+  /// Km travelled that day; null when no shift of the day carries a distance.
+  double? get distanceKm {
+    final known = shifts.where((s) => s.distanceKm != null);
+    return known.isEmpty ? null : known.fold<double>(0, (s, x) => s + x.distanceKm!);
+  }
+
+  /// Minutes at properties: the server's figure per shift, else summed from its timeline.
+  int minutesAtProperties([DateTime? now]) => shifts.fold(
+      0, (s, x) => s + (x.minutesAtProperties ?? x.places.where((p) => p.atProperty).fold<int>(0, (a, p) => a + p.durationMinutes(now))));
+
+  /// Minutes at an unknown location (server's figure per shift, else its "Unknown location" segments).
+  int minutesUnknown([DateTime? now]) => shifts.fold(
+      0, (s, x) => s + (x.minutesUnknown ?? x.places.where((p) => p.unknown).fold<int>(0, (a, p) => a + p.durationMinutes(now))));
+
+  /// Minutes with no position reported (the "No signal" segments).
+  int minutesNoSignal([DateTime? now]) =>
+      places.where((p) => p.noSignal).fold(0, (s, p) => s + p.durationMinutes(now));
+
+  /// Whether there is anything beyond the hours to show (totals or a timeline).
+  bool get hasBreakdown =>
+      places.isNotEmpty || shifts.any((s) => s.minutesAtProperties != null || s.minutesUnknown != null);
 }
 
 /// Shifts by the local day they started, keyed by midnight.

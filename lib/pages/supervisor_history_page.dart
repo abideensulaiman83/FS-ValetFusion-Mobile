@@ -1,6 +1,8 @@
 // lib/pages/supervisor_history_page.dart
 //
-// SUPERVISOR History tab: one month at a time (GET /me/visits?from&to; < > to change month).
+// SUPERVISOR History tab: one month at a time (GET /me/visits + GET /me/shifts, same from&to;
+// < > to change month). Each day shows its shift hours, km, time at properties / unknown and the
+// place timeline when there was a shift.
 // Totals on top - days worked, hours on duty, visits, minutes outside the radius - then the
 // visits grouped by day, newest first, each with check-in/out times, duration, minutes on site
 // and outside, the check-in photo thumbnail and the notes / incidents of the visit. Tapping a
@@ -65,8 +67,12 @@ class SupervisorHistoryViewState extends State<SupervisorHistoryView> {
     });
     try {
       final (from, to) = monthRange(month, DateTime.now());
+      // Visits and shifts of the same month in parallel. A failing shifts call never hides the
+      // visits; an older server (no /me/shifts) may still send them inside /me/visits.
+      final shiftsFuture = api.shifts(from, to).then<List<SvShift>?>((s) => s, onError: (_) => null);
       final list = await api.visits(from, to);
-      final shifts = api.lastShifts; // same response as the visits; empty when the server sends none
+      final fetched = await shiftsFuture;
+      final shifts = (fetched == null || fetched.isEmpty) && api.lastShifts.isNotEmpty ? api.lastShifts : (fetched ?? const <SvShift>[]);
       if (mounted) {
         setState(() {
           _cache[month] = list;
