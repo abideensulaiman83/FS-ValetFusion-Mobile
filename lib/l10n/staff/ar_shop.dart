@@ -65,4 +65,13 @@ const Map<String, String> arShop = {
   'This outlet can only request cars - validation is switched off.': 'يمكن لهذا المتجر طلب السيارات فقط - الاعتماد مُعطَّل.',
   'Requesting the car is switched off for this outlet.': 'طلب السيارة مُعطَّل لهذا المتجر.',
   'This shop is not active': 'هذا المتجر غير نشط',
+
+  // Why the charge is what it is (services/charge_rule.dart) - outlet, desk and guest screens
+  'Validation expired - validate again': 'انتهت صلاحية الاعتماد - اعتمد التذكرة مرة أخرى',
+  'Validation expired after {hours} h': 'انتهت صلاحية الاعتماد بعد {hours} ساعة',
+  'Overnight after {time} (1 night)': 'مبيت بعد الساعة {time} (ليلة واحدة)',
+  'Overnight after {time} ({nights} nights)': 'مبيت بعد الساعة {time} ({nights} ليالٍ)',
+  'Validation expired': 'انتهت صلاحية الاعتماد',
+  'Overnight charge': 'رسوم المبيت',
+  'Valid until {time}': 'صالح حتى {time}',
 };

@@ -11,6 +11,7 @@
 // An outlet with Mobile Access switched off sees only that message. The server enforces every
 // rule again; its refusals (403 / 409 / 400) are shown as they come.
 import 'package:material_ui/material_ui.dart';
+import '../components/charge_note_line.dart';
 import '../components/ticket_scan.dart';
 import '../components/confirm_dialog.dart';
 import '../components/engagement/engagement_scope.dart';
@@ -85,7 +86,8 @@ class _ShopHomePageState extends State<ShopHomePage> {
   // A ticket this outlet validated before counts as validated.
   void _syncValidated() {
     final t = _ticket, shop = _shop;
-    if (t?.shopId != null && shop?.id != null && t!.shopId == shop!.id) _validated = true;
+    // A lapsed validation does not count - the outlet may validate it again.
+    if (t?.shopId != null && shop?.id != null && t!.shopId == shop!.id && !t.validationLapsed) _validated = true;
   }
 
   void _snack(String message, {bool error = false, bool info = false}) {
@@ -478,8 +480,11 @@ class _ShopHomePageState extends State<ShopHomePage> {
     final chargeKnown = shopCharge != null;
     final canRequestNow = isZeroCharge(shopCharge);
     final shopName = shop.name.isNotEmpty ? shop.name : (v.shopName ?? '');
+    // An earlier validation that ran out (newer servers): Validate is offered again. Validated
+    // just now on this screen wins over a stale read.
+    final lapsed = v.validationLapsed && !_validated;
     // Validated by any outlet (this one included) and by whom.
-    final validatedByAny = _validated || (v.shopValidated ?? false) || v.shopId != null;
+    final validatedByAny = !lapsed && (_validated || (v.shopValidated ?? false) || v.shopId != null);
     final validatorName = _nonEmpty(v.validatedShopName) ?? _nonEmpty(v.shopName) ?? (_validated ? shopName : '');
     // The price that applies if this login requests the car now.
     final applicable = v.applicableCharge ??
@@ -511,7 +516,9 @@ class _ShopHomePageState extends State<ShopHomePage> {
             ],
           ),
           const SizedBox(height: 12),
-          if (received && !_requested)
+          if (received && !_requested && lapsed && outletValidates)
+            _banner(Icons.history_toggle_off_rounded, vf.warning, vf.warningSoft, tr(context, 'Validation expired - validate again'))
+          else if (received && !_requested)
             validatedByAny
                 ? _banner(Icons.check_circle_rounded, vf.success, vf.successSoft,
                     tr(context, 'Already validated by {shop}', {'shop': validatorName.isNotEmpty ? validatorName : tr(context, 'an outlet')}))
@@ -525,6 +532,7 @@ class _ShopHomePageState extends State<ShopHomePage> {
           _row(tr(context, 'Vehicle'), vehicle.isNotEmpty ? vehicle : '-'),
           if (received) ...[
             _row(tr(context, requestOnly ? 'Guest pays at the valet desk' : 'Price that applies'), tr(context, 'AED {amount}', {'amount': shopMoney(applicable)})),
+            ChargeNoteLine(v.chargeNote),
             if (outletValidates && !validatedByAny && chargeKnown)
               _row(
                   shopName.isNotEmpty

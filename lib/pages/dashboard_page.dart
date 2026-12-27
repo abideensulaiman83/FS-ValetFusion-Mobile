@@ -14,6 +14,7 @@
 import 'dart:convert';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../components/charge_note_line.dart';
 import '../components/condition_photos.dart';
 import '../components/confirm_dialog.dart';
 import '../components/desk_board.dart';
@@ -655,6 +656,8 @@ class _DashboardPageState extends State<DashboardPage> {
                   _kv('Ticket No', data.ticketNo),
                   _kv('Plate No', data.plateNo ?? '-'),
                   _kv('Parking Charge', previewing ? '...' : parkingCharge.toStringAsFixed(2)),
+                  // Why the server's charge is what it is - not for an outlet the desk picked here.
+                  if (selectedShopId == null && !previewing) ChargeNoteLine(data.chargeNote),
                   Row(
                     children: [
                       Text(tr(context, 'Key hook'), style: TextStyle(color: context.vf.textSecondary, fontSize: 13)),

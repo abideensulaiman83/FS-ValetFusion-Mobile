@@ -7,6 +7,7 @@ import 'dart:math';
 import 'package:http/http.dart' as http;
 import 'package:http_parser/http_parser.dart' show MediaType;
 import 'authentication_service.dart';
+import 'charge_rule.dart';
 import 'plan_service.dart' show apiErrorFrom;
 import 'secure_store.dart';
 
@@ -130,6 +131,12 @@ class TicketStatusResponse {
   final bool? shopValidated;
   final String? validatedShopName;
   final double? applicableCharge;
+  // Why the charge is what it is (newer servers only - null / false on older ones): the pricing
+  // rule that applied, when the outlet validation stops covering the car (server time), and
+  // whether it already stopped (an outlet may validate again). See charge_rule.dart.
+  final ChargeRule? chargeRule;
+  final String? validationValidUntil;
+  final bool validationLapsed;
   final String? vpaIn;
   final String? vpaOut;
   final String? receiveRemarks;
@@ -184,6 +191,9 @@ class TicketStatusResponse {
     this.shopValidated,
     this.validatedShopName,
     this.applicableCharge,
+    this.chargeRule,
+    this.validationValidUntil,
+    this.validationLapsed = false,
     this.vpaIn,
     this.vpaOut,
     this.receiveRemarks,
@@ -240,6 +250,9 @@ class TicketStatusResponse {
       shopValidated: json['shopValidated'] as bool?,
       validatedShopName: json['validatedShopName'] as String?,
       applicableCharge: (json['applicableCharge'] as num?)?.toDouble(),
+      chargeRule: ChargeRule.fromJson(json['chargeRule']),
+      validationValidUntil: json['validationValidUntil'] is String ? json['validationValidUntil'] as String : null,
+      validationLapsed: json['validationLapsed'] == true,
       vpaIn: json['vpaIn'],
       vpaOut: json['vpaOut'],
       receiveRemarks: json['receiveRemarks'],
@@ -269,6 +282,10 @@ class TicketStatusResponse {
       ratingComment: json['ratingComment'],
     );
   }
+
+  /// The line under the charge (pricing rule or "Valid until HH:mm"); null on older servers.
+  ChargeNote? get chargeNote =>
+      chargeNoteFor(rule: chargeRule, validUntil: validationValidUntil, lapsed: validationLapsed);
 }
 
 class CustomerHistoryEntry {

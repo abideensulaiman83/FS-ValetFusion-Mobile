@@ -6,7 +6,9 @@
 import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:geolocator/geolocator.dart';
+import '../components/charge_note_line.dart';
 import '../components/ticket_scan.dart';
+import '../services/charge_rule.dart' show ChargeNote;
 import '../components/confirm_dialog.dart';
 import '../components/live_tracking_card.dart';
 import '../services/authentication_service.dart';
@@ -445,7 +447,7 @@ class _CustomerHomePageState extends State<CustomerHomePage> {
     String? paymentMethod;
     final charge = data.parkingCharge ?? 0;
     if (charge > 0) {
-      paymentMethod = await _choosePaymentMethod(charge);
+      paymentMethod = await _choosePaymentMethod(charge, note: data.chargeNote);
       if (paymentMethod == null) return; // guest cancelled
     }
 
@@ -467,7 +469,7 @@ class _CustomerHomePageState extends State<CustomerHomePage> {
     }
   }
 
-  Future<String?> _choosePaymentMethod(double charge) async {
+  Future<String?> _choosePaymentMethod(double charge, {ChargeNote? note}) async {
     return showDialog<String>(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -477,6 +479,10 @@ class _CustomerHomePageState extends State<CustomerHomePage> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(tr(context, 'Parking charge: AED {amount}', {'amount': charge.toStringAsFixed(2)})),
+            if (note != null) ...[
+              const SizedBox(height: 4),
+              ChargeNoteLine(note, alignEnd: false),
+            ],
             const SizedBox(height: 12),
             Text(tr(context, 'How would you like to pay at the lobby desk?')),
           ],
