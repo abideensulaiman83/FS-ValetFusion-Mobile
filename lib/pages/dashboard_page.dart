@@ -17,6 +17,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../components/condition_photos.dart';
 import '../components/confirm_dialog.dart';
 import '../components/desk_board.dart';
+import '../components/engagement/engagement_scope.dart';
 import '../components/guest_tracking_qr_sheet.dart';
 import '../components/key_tag.dart';
 import '../components/layout/app_layout.dart';
@@ -1091,16 +1092,23 @@ class _DashboardPageState extends State<DashboardPage> {
 
   @override
   Widget build(BuildContext context) {
+    // What's New / the rating prompt wait while a ticket is being looked up or saved (the driver's
+    // receive flow reports its own work in progress), and never cover a dialog or the scanner.
     if (_isDriver) {
-      return AppLayout(
-        title: tr(context, 'Driver Desk'),
-        actions: [_parkedAction()],
-        child: const DriverReceiveFlow(),
+      return EngagementScope(
+        isBusy: () => _loading,
+        child: AppLayout(
+          title: tr(context, 'Driver Desk'),
+          actions: [_parkedAction()],
+          child: const DriverReceiveFlow(),
+        ),
       );
     }
     // Desk (scan + lists) and the live Board (Requested / On the way / At lobby with wait timers);
     // tapping a car on the Board opens the same dialog as scanning its ticket here.
-    return AppLayout(
+    return EngagementScope(
+      isBusy: () => _loading,
+      child: AppLayout(
       title: tr(context, 'Valet Desk'),
       actions: [_parkedAction()],
       child: DefaultTabController(
@@ -1132,6 +1140,7 @@ class _DashboardPageState extends State<DashboardPage> {
             ),
           ],
         ),
+      ),
       ),
     );
   }

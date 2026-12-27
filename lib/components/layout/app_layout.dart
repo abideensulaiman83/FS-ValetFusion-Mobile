@@ -11,6 +11,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:convert';
 import '../confirm_dialog.dart';
+import '../engagement/engagement_sheets.dart';
 import '../../l10n/app_strings.dart';
 import '../notification_bell.dart';
 import '../premium.dart';
@@ -164,6 +165,7 @@ class _AppLayoutState extends State<AppLayout> {
                         ...managementMenu.map((m) => _item(m, currentRoute)),
                       ],
                       _sectionLabel(tr(context, 'Help')),
+                      _whatsNewItem(),
                       _item(const _MenuEntry('Privacy & policy', Icons.privacy_tip_outlined, '/privacy-policy'), currentRoute),
                     ],
                   ),
@@ -206,6 +208,22 @@ class _AppLayoutState extends State<AppLayout> {
         padding: const EdgeInsetsDirectional.fromSTEB(20, 14, 16, 4),
         child: Text(text.toUpperCase(),
             style: const TextStyle(color: AppColors.inkTextSecondary, fontSize: 10.5, fontWeight: FontWeight.w700, letterSpacing: 1.4)),
+      );
+
+  /// Release notes for this user's role (or "You're up to date"); a page, not a named route.
+  Widget _whatsNewItem() => Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
+        child: ListTile(
+          dense: true,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+          leading: const Icon(Icons.auto_awesome_outlined, size: 20, color: AppColors.inkTextSecondary),
+          title: Text(tr(context, "What's new"),
+              style: const TextStyle(color: AppColors.inkTextBody, fontWeight: FontWeight.w500, fontSize: 14)),
+          onTap: () {
+            Navigator.pop(context);
+            WhatsNewPage.open(context);
+          },
+        ),
       );
 
   Widget _item(_MenuEntry m, String? currentRoute) {

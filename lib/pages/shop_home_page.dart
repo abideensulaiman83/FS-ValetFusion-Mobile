@@ -13,6 +13,7 @@
 import 'package:material_ui/material_ui.dart';
 import '../components/ticket_scan.dart';
 import '../components/confirm_dialog.dart';
+import '../components/engagement/engagement_scope.dart';
 import '../components/layout/app_layout.dart';
 import '../l10n/app_strings.dart';
 import '../services/authentication_service.dart';
@@ -321,7 +322,9 @@ class _ShopHomePageState extends State<ShopHomePage> {
   Widget build(BuildContext context) {
     final shop = _shop;
     final title = (shop != null && shop.name.isNotEmpty) ? shop.name : tr(context, 'Validate tickets');
-    return AppLayout(
+    return EngagementScope(
+      isBusy: () => _looking,
+      child: AppLayout(
       title: title,
       actions: [IconButton(onPressed: _logout, icon: const Icon(Icons.logout), tooltip: tr(context, 'Logout'))],
       child: RefreshIndicator(
@@ -334,6 +337,7 @@ class _ShopHomePageState extends State<ShopHomePage> {
             children: _body(shop),
           ),
         ),
+      ),
       ),
     );
   }

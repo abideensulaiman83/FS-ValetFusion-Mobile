@@ -13,6 +13,7 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:image_picker/image_picker.dart';
 import '../components/ticket_scan.dart';
+import '../components/engagement/engagement_scope.dart';
 import '../components/condition_photos.dart';
 import '../components/driver_shift_card.dart';
 import '../components/key_tag.dart';
@@ -314,6 +315,7 @@ class _DriverReceiveFlowState extends State<DriverReceiveFlow> {
 
   @override
   void dispose() {
+    EngagementCoordinator.instance.markBusy(this, false);
     _ticketNoController.dispose();
     _plateNoController.dispose();
     _brandController.dispose();
@@ -582,6 +584,7 @@ class _DriverReceiveFlowState extends State<DriverReceiveFlow> {
   @override
   Widget build(BuildContext context) {
     final data = _lastLookup;
+    EngagementCoordinator.instance.markBusy(this, data != null || _loading || _submitting || _ocrRunning);
     // A quick-received ticket (plate PENDING - requested or validated before the car was entered)
     // gets its details through the same receive form; saving fills in the existing record.
     final needsReceive = data != null && (data.ticketFree || data.detailsPending);

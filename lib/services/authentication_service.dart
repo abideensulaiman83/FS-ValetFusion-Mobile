@@ -12,6 +12,7 @@ import 'inbox_service.dart';
 import 'plan_service.dart';
 import 'secure_store.dart';
 import '../theme/app_theme.dart';
+import '../components/engagement/engagement_scope.dart' show EngagementCoordinator;
 
 class PublicCompanyOption {
   final String code;
@@ -661,6 +662,8 @@ class AuthenticationService {
     await DeliveryTracker.instance.stop();
     await SupervisorTracker.instance.stop();
     await NotificationService.instance.unregisterDevice();
+    // The next sign-in is a new session for What's New and the rating prompt.
+    EngagementCoordinator.instance.reset();
     try {
       final token = await SecureStore.token();
 

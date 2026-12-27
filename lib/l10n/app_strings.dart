@@ -12,6 +12,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'staff/ar_admin.dart';
 import 'staff/ar_customer.dart';
 import 'staff/ar_desk.dart';
+import 'staff/ar_engagement.dart';
 import 'staff/ar_premium.dart';
 import 'staff/ar_driver.dart';
 import 'staff/ar_parking.dart';
@@ -55,7 +56,7 @@ String trNow(String en, [Map<String, Object?> args = const {}]) {
   return text;
 }
 
-const List<Map<String, String>> _arMaps = [_ar, arDesk, arDriver, arParking, arAdmin, arPremium, arCustomer, arReports, arShop, arSupervisor];
+const List<Map<String, String>> _arMaps = [_ar, arDesk, arDriver, arParking, arAdmin, arPremium, arCustomer, arReports, arShop, arSupervisor, arEngagement];
 
 String? _lookupAr(String en) {
   for (final m in _arMaps) {

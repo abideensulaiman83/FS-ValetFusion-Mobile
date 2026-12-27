@@ -33,6 +33,8 @@ import 'dart:io' show Platform;
 import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart' show Position;
 import 'package:material_ui/material_ui.dart';
+import '../components/engagement/engagement_scope.dart';
+import '../components/engagement/engagement_sheets.dart';
 import '../components/notification_bell.dart';
 import '../components/supervisor/sv_break_notes.dart';
 import '../components/supervisor/sv_photo_capture.dart';
@@ -629,7 +631,11 @@ class _SupervisorHomePageState extends State<SupervisorHomePage> {
   Widget build(BuildContext context) {
     final contact = _tracker.me.value?.quickContact;
     final showSos = _sosAvailable(_tracker.me.value);
-    return Scaffold(
+    // What's New / the rating prompt wait while a check-in (GPS, photo), shift, break or photo
+    // change is in progress, and never cover a dialog, sheet or the camera.
+    return EngagementScope(
+      isBusy: () => _busy || _shiftBusy || _breakBusy || _photoBusy.value,
+      child: Scaffold(
       appBar: AppBar(
         title: Text(tr(context, 'Supervisor')),
         actions: [
@@ -639,6 +645,7 @@ class _SupervisorHomePageState extends State<SupervisorHomePage> {
               if (v == 'lang') LocaleController.set(isArabic(context) ? 'en' : 'ar');
               if (v == 'call' && contact != null) _callContact(contact);
               if (v == 'sos') _sosFromMenu();
+              if (v == 'whatsnew') WhatsNewPage.open(context);
               if (v == 'logout') _logout();
             },
             itemBuilder: (ctx) => [
@@ -646,6 +653,7 @@ class _SupervisorHomePageState extends State<SupervisorHomePage> {
                 PopupMenuItem(value: 'sos', child: Row(children: [Icon(Icons.sos, color: ctx.vf.danger), const SizedBox(width: 10), Text(tr(ctx, 'SOS'))])),
               if (contact != null) PopupMenuItem(value: 'call', child: Text(tr(ctx, 'Call my manager'))),
               PopupMenuItem(value: 'lang', child: Text(isArabic(ctx) ? 'English' : 'العربية')),
+              PopupMenuItem(value: 'whatsnew', child: Text(tr(ctx, "What's new"))),
               PopupMenuItem(value: 'logout', child: Text(tr(ctx, 'Log out'))),
             ],
           ),
@@ -670,6 +678,7 @@ class _SupervisorHomePageState extends State<SupervisorHomePage> {
             SupervisorHistoryView(key: _historyKey),
           ],
         ),
+      ),
       ),
     );
   }
