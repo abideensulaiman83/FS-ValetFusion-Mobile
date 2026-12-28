@@ -18,6 +18,7 @@ import '../components/engagement/engagement_scope.dart';
 import '../components/layout/app_layout.dart';
 import '../l10n/app_strings.dart';
 import '../services/authentication_service.dart';
+import '../services/charge_rule.dart';
 import '../services/shop_service.dart';
 import '../services/valet_service.dart';
 import '../theme/app_theme.dart';
@@ -48,11 +49,15 @@ class _ShopHomePageState extends State<ShopHomePage> {
   bool _validated = false; // validated for this outlet (just now, or before)
   bool _requested = false;
   String? _actionError;
+  int? _validHours; // validation limits: hours a validation covers - "Validate again (fresh 6 h)"
 
   @override
   void initState() {
     super.initState();
     _loadShop();
+    _valetApi.fetchDeskSettings().then((ds) {
+      if (mounted) setState(() => _validHours = ds.validationValidHours);
+    });
   }
 
   @override
@@ -486,6 +491,12 @@ class _ShopHomePageState extends State<ShopHomePage> {
     // Validated by any outlet (this one included) and by whom.
     final validatedByAny = !lapsed && (_validated || (v.shopValidated ?? false) || v.shopId != null);
     final validatorName = _nonEmpty(v.validatedShopName) ?? _nonEmpty(v.shopName) ?? (_validated ? shopName : '');
+    // "Outlets can validate again at any time" (desk setting, newer servers): an active validation,
+    // also another outlet's, may be replaced - the latest validation counts.
+    final revalidate = validatedByAny && outletValidates && v.revalidationAllowed;
+    final ownValidation = v.shopId != null && shop.id != null && v.shopId == shop.id;
+    final validatedAt = serverClock(v.shopValidateTime);
+    final shownValidator = validatorName.isNotEmpty ? validatorName : tr(context, 'an outlet');
     // The price that applies if this login requests the car now.
     final applicable = v.applicableCharge ??
         (requestOnly ? v.parkingCharge : (_validated && chargeKnown ? shopCharge : v.parkingCharge));
@@ -521,7 +532,11 @@ class _ShopHomePageState extends State<ShopHomePage> {
           else if (received && !_requested)
             validatedByAny
                 ? _banner(Icons.check_circle_rounded, vf.success, vf.successSoft,
-                    tr(context, 'Already validated by {shop}', {'shop': validatorName.isNotEmpty ? validatorName : tr(context, 'an outlet')}))
+                    revalidate
+                        ? (validatedAt != null
+                            ? tr(context, 'Validated by {shop} at {time}', {'shop': shownValidator, 'time': validatedAt})
+                            : tr(context, 'Validated by {shop}', {'shop': shownValidator}))
+                        : tr(context, 'Already validated by {shop}', {'shop': shownValidator}))
                 : _banner(Icons.info_outline, vf.live, vf.infoSoft, tr(context, 'Not validated'))
           else if (!received)
             _banner(Icons.info_outline, vf.warning, vf.warningSoft, _progressLine(v.status),
@@ -533,7 +548,7 @@ class _ShopHomePageState extends State<ShopHomePage> {
           if (received) ...[
             _row(tr(context, requestOnly ? 'Guest pays at the valet desk' : 'Price that applies'), tr(context, 'AED {amount}', {'amount': shopMoney(applicable)})),
             ChargeNoteLine(v.chargeNote),
-            if (outletValidates && !validatedByAny && chargeKnown)
+            if (outletValidates && (!validatedByAny || (revalidate && !ownValidation)) && chargeKnown)
               _row(
                   shopName.isNotEmpty
                       ? tr(context, 'After validation by {shop}', {'shop': shopName})
@@ -552,6 +567,14 @@ class _ShopHomePageState extends State<ShopHomePage> {
                 outletRequests: outletRequests,
                 requestOnly: requestOnly,
                 validatedByAny: validatedByAny,
+                revalidate: revalidate,
+                validateLabel: revalidate
+                    ? (ownValidation && _validHours != null && _validHours! > 0
+                        ? tr(context, 'Validate again (fresh {hours} h)', {'hours': _validHours})
+                        : 'Validate again')
+                    : lapsed
+                        ? 'Validate again'
+                        : 'Validate',
                 chargeKnown: chargeKnown,
                 canRequestNow: canRequestNow,
                 applicable: applicable,
@@ -569,13 +592,15 @@ class _ShopHomePageState extends State<ShopHomePage> {
     required bool outletRequests,
     required bool requestOnly,
     required bool validatedByAny,
+    required bool revalidate,
+    required String validateLabel,
     required bool chargeKnown,
     required bool canRequestNow,
     required double? applicable,
   }) {
     final vf = context.vf;
     final busy = _busy != null;
-    final showValidate = outletValidates && !validatedByAny;
+    final showValidate = outletValidates && (!validatedByAny || revalidate);
     final caption = TextStyle(fontSize: 12, color: vf.textSecondary);
     return [
       if (_validated && outletValidates) ...[
@@ -607,7 +632,7 @@ class _ShopHomePageState extends State<ShopHomePage> {
       ] else ...[
         if (showValidate) ...[
           _actionButton(
-            label: _busy == _Busy.validate ? 'Validating...' : 'Validate',
+            label: _busy == _Busy.validate ? 'Validating...' : validateLabel,
             icon: Icons.verified_outlined,
             filled: true,
             onPressed: busy ? null : _handleValidate,

@@ -67,6 +67,10 @@ const Map<String, String> arShop = {
   'This shop is not active': 'هذا المتجر غير نشط',
 
   // Why the charge is what it is (services/charge_rule.dart) - outlet, desk and guest screens
+  'Validate again': 'اعتماد مرة أخرى',
+  'Validate again (fresh {hours} h)': 'اعتماد مرة أخرى ({hours} ساعات جديدة)',
+  'Validated by {shop} at {time}': 'اعتمدها {shop} الساعة {time}',
+  'Validated by {shop}': 'اعتمدها {shop}',
   'Validation expired - validate again': 'انتهت صلاحية الاعتماد - اعتمد التذكرة مرة أخرى',
   'Validation expired after {hours} h': 'انتهت صلاحية الاعتماد بعد {hours} ساعة',
   'Overnight after {time} (1 night)': 'مبيت بعد الساعة {time} (ليلة واحدة)',

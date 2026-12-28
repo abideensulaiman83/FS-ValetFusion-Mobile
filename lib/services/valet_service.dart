@@ -66,6 +66,7 @@ class DeskSettings {
   final bool allowOutletOnRequest; // desk may pick an outlet (shop validation) when requesting
   final bool showGuestQrOnReceive; // pop the guest tracking QR right after a car is received
   final bool driverBayStep; // driver app asks for the Bay No after saving a car (default off)
+  final int? validationValidHours; // validation limits: hours an outlet validation covers (null = unlimited)
 
   const DeskSettings({
     this.showReceivedInRequested = false,
@@ -76,6 +77,7 @@ class DeskSettings {
     this.allowOutletOnRequest = true,
     this.showGuestQrOnReceive = true,
     this.driverBayStep = false,
+    this.validationValidHours,
   });
 
   factory DeskSettings.fromJson(Map<String, dynamic> json) => DeskSettings(
@@ -87,6 +89,7 @@ class DeskSettings {
         allowOutletOnRequest: json['allowOutletOnRequest'] != false,
         showGuestQrOnReceive: json['showGuestQrOnReceive'] != false,
         driverBayStep: json['driverBayStep'] == true,
+        validationValidHours: (json['validationValidHours'] as num?)?.toInt(),
       );
 
   /// The type to preselect: the server's default, else "Standard", else the first one.
@@ -137,6 +140,9 @@ class TicketStatusResponse {
   final ChargeRule? chargeRule;
   final String? validationValidUntil;
   final bool validationLapsed;
+  // Desk setting "Outlets can validate again at any time": this outlet may validate the parked car
+  // again now, also over another outlet's active validation (older servers: false).
+  final bool revalidationAllowed;
   final String? vpaIn;
   final String? vpaOut;
   final String? receiveRemarks;
@@ -194,6 +200,7 @@ class TicketStatusResponse {
     this.chargeRule,
     this.validationValidUntil,
     this.validationLapsed = false,
+    this.revalidationAllowed = false,
     this.vpaIn,
     this.vpaOut,
     this.receiveRemarks,
@@ -253,6 +260,7 @@ class TicketStatusResponse {
       chargeRule: ChargeRule.fromJson(json['chargeRule']),
       validationValidUntil: json['validationValidUntil'] is String ? json['validationValidUntil'] as String : null,
       validationLapsed: json['validationLapsed'] == true,
+      revalidationAllowed: json['revalidationAllowed'] == true,
       vpaIn: json['vpaIn'],
       vpaOut: json['vpaOut'],
       receiveRemarks: json['receiveRemarks'],

@@ -105,4 +105,20 @@ void main() {
       expect(arShop[en], isNotNull, reason: en);
     }
   });
+
+  test('revalidationAllowed: absent on older servers, true only when sent as true', () {
+    expect(TicketStatusResponse.fromJson(base()).revalidationAllowed, isFalse);
+    expect(TicketStatusResponse.fromJson(base({'revalidationAllowed': true})).revalidationAllowed, isTrue);
+    expect(TicketStatusResponse.fromJson(base({'revalidationAllowed': 'yes'})).revalidationAllowed, isFalse);
+    expect(DeskSettings.fromJson({'validationValidHours': 6}).validationValidHours, 6);
+    expect(DeskSettings.fromJson({}).validationValidHours, isNull);
+    for (final en in [
+      'Validate again',
+      'Validate again (fresh {hours} h)',
+      'Validated by {shop} at {time}',
+      'Validated by {shop}',
+    ]) {
+      expect(arShop[en], isNotNull, reason: en);
+    }
+  });
 }
