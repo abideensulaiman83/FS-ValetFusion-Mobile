@@ -72,6 +72,9 @@ const Map<String, String> arShop = {
   'Validated by {shop} at {time}': 'اعتمدها {shop} الساعة {time}',
   'Validated by {shop}': 'اعتمدها {shop}',
   'Validation expired - validate again': 'انتهت صلاحية الاعتماد - اعتمد التذكرة مرة أخرى',
+  'Validation expired - the guest pays at the lobby': 'انتهت صلاحية الاعتماد - يدفع الضيف في الردهة',
+  'This outlet can validate a ticket only once - the guest pays and requests the car at the lobby.':
+      'يمكن لهذا المنفذ اعتماد التذكرة مرة واحدة فقط - يدفع الضيف ويطلب السيارة في الردهة.',
   'Validation expired after {hours} h': 'انتهت صلاحية الاعتماد بعد {hours} ساعة',
   'Overnight after {time} (1 night)': 'مبيت بعد الساعة {time} (ليلة واحدة)',
   'Overnight after {time} ({nights} nights)': 'مبيت بعد الساعة {time} ({nights} ليالٍ)',

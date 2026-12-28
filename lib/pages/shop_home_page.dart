@@ -494,6 +494,9 @@ class _ShopHomePageState extends State<ShopHomePage> {
     // "Outlets can validate again at any time" (desk setting, newer servers): an active validation,
     // also another outlet's, may be replaced - the latest validation counts.
     final revalidate = validatedByAny && outletValidates && v.revalidationAllowed;
+    // Expired / revoked and this outlet may validate a ticket only once (no "Can validate again"
+    // in Shops): no new validation - the guest pays at the lobby.
+    final lapsedLocked = lapsed && !v.revalidationAllowed;
     final ownValidation = v.shopId != null && shop.id != null && v.shopId == shop.id;
     final validatedAt = serverClock(v.shopValidateTime);
     final shownValidator = validatorName.isNotEmpty ? validatorName : tr(context, 'an outlet');
@@ -527,7 +530,10 @@ class _ShopHomePageState extends State<ShopHomePage> {
             ],
           ),
           const SizedBox(height: 12),
-          if (received && !_requested && lapsed && outletValidates)
+          if (received && !_requested && lapsedLocked && outletValidates)
+            _banner(Icons.history_toggle_off_rounded, vf.warning, vf.warningSoft,
+                tr(context, 'Validation expired - the guest pays at the lobby'))
+          else if (received && !_requested && lapsed && outletValidates)
             _banner(Icons.history_toggle_off_rounded, vf.warning, vf.warningSoft, tr(context, 'Validation expired - validate again'))
           else if (received && !_requested)
             validatedByAny
@@ -548,7 +554,7 @@ class _ShopHomePageState extends State<ShopHomePage> {
           if (received) ...[
             _row(tr(context, requestOnly ? 'Guest pays at the valet desk' : 'Price that applies'), tr(context, 'AED {amount}', {'amount': shopMoney(applicable)})),
             ChargeNoteLine(v.chargeNote),
-            if (outletValidates && (!validatedByAny || (revalidate && !ownValidation)) && chargeKnown)
+            if (outletValidates && ((!validatedByAny && !lapsedLocked) || (revalidate && !ownValidation)) && chargeKnown)
               _row(
                   shopName.isNotEmpty
                       ? tr(context, 'After validation by {shop}', {'shop': shopName})
@@ -568,6 +574,7 @@ class _ShopHomePageState extends State<ShopHomePage> {
                 requestOnly: requestOnly,
                 validatedByAny: validatedByAny,
                 revalidate: revalidate,
+                lapsedLocked: lapsedLocked,
                 validateLabel: revalidate
                     ? (ownValidation && _validHours != null && _validHours! > 0
                         ? tr(context, 'Validate again (fresh {hours} h)', {'hours': _validHours})
@@ -593,6 +600,7 @@ class _ShopHomePageState extends State<ShopHomePage> {
     required bool requestOnly,
     required bool validatedByAny,
     required bool revalidate,
+    required bool lapsedLocked,
     required String validateLabel,
     required bool chargeKnown,
     required bool canRequestNow,
@@ -600,7 +608,7 @@ class _ShopHomePageState extends State<ShopHomePage> {
   }) {
     final vf = context.vf;
     final busy = _busy != null;
-    final showValidate = outletValidates && (!validatedByAny || revalidate);
+    final showValidate = outletValidates && ((!validatedByAny && !lapsedLocked) || revalidate);
     final caption = TextStyle(fontSize: 12, color: vf.textSecondary);
     return [
       if (_validated && outletValidates) ...[
@@ -641,7 +649,9 @@ class _ShopHomePageState extends State<ShopHomePage> {
         ],
         if (outletRequests) ...[
           _actionButton(
-            label: _busy == _Busy.request ? 'Requesting...' : (_validated ? 'Request car' : 'Validate & request car'),
+            label: _busy == _Busy.request
+                ? 'Requesting...'
+                : (_validated || lapsedLocked ? 'Request car' : 'Validate & request car'),
             icon: Icons.directions_car_filled_rounded,
             filled: _validated,
             onPressed: busy || !canRequestNow ? null : _handleValidateAndRequest,
@@ -649,7 +659,9 @@ class _ShopHomePageState extends State<ShopHomePage> {
           if (!canRequestNow) ...[
             const SizedBox(height: 8),
             Text(
-              tr(context, chargeKnown
+              tr(context, lapsedLocked
+                  ? 'This outlet can validate a ticket only once - the guest pays and requests the car at the lobby.'
+                  : chargeKnown
                   ? 'This ticket still has a charge with your shop - the guest pays and requests the car at the valet desk.'
                   : 'The charge with your shop is not known yet - the car can be requested at the valet desk.'),
               style: caption,
